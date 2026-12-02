@@ -21,7 +21,9 @@ Mọi lệnh dưới đây là `python3 <skill>/scripts/topik.py …` (gọi t�
 
 ## 0. Chuẩn bị
 
-1. Cần `TOPIK_API_URL`, `TOPIK_API_TOKEN` trong môi trường. Không in, không ghi token ra file.
+1. Chỉ cần `TOPIK_API_TOKEN` trong môi trường (script tự đọc `~/.config/topik/agent.env` nếu thiếu). Không in, không ghi token ra file. Địa chỉ API không phải đặt: script đọc ở `https://topik-web.artteiv.workers.dev/api-config.json` (web công bố API nó đang dùng). `TOPIK_API_URL` chỉ dùng khi không đọc được file đó.
+   - Script báo `API moved: X -> Y`: web đổi API giữa chừng, script đã tự chuyển sang Y và làm tiếp.
+   - Lỗi kết nối (`Connection refused`, hết thời gian) kèm `The web publishes Y`: Y giống địa chỉ vừa lỗi thì API đang không chạy: dừng, báo người dùng địa chỉ đó. Đừng tự đoán địa chỉ khác. Y khác thì chạy lại lệnh vừa lỗi (lệnh ghi không tự chuyển vì có thể đã ghi rồi; kiểm lại trước khi gửi lại).
 2. `topik whoami` phải ra `"role": "editor"`. Lỗi `401` thì dừng, báo người dùng token sai hoặc hết hạn.
 3. Mọi file bạn tạo để trong thư mục đề, ở thư mục con `.upload/` (ảnh trang, JSON). Không để ở `/tmp`.
 4. Chạy mọi lệnh `topik` khi đang đứng ở thư mục đề (chuyển vào thư mục đó trước khi chạy). Khi đó script tự ghi mỗi lệnh ghi dữ liệu và lý do đóng cờ vào `upload-log.md` của thư mục đó (file tạo ở bước 2).
@@ -170,3 +172,12 @@ Viết tiếng Việt, ngắn, theo thứ tự:
 | "Lần đọc 2 lỗi, ghi lại rồi làm tiếp" | Đọc lại PDF đề một lần theo bước 3 trước đã. |
 | "Bản dịch này sách không in, máy tự sinh, xoá đi" | Không xoá. Ghi "Cần người xem", người quyết. |
 | "Lưu cả đề ra JSON rồi đọc hết" | Dùng `topik text --numbers` cho đúng câu cần xem. |
+
+## Cập nhật skill
+
+Người dùng bảo cập nhật skill này thì chạy lệnh cài lại với cờ cập nhật. Lệnh tải bản mới nhất từ GitHub (`Artteiv/topik-editor-skills`), thay skill ở chỗ đã cài, giữ token, không hỏi gì:
+
+- macOS, Linux: `bash <(curl -fsSL https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.sh) --update`
+- Windows (PowerShell): `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.ps1) -replace '^\uFEFF')) -Update`
+
+Xong thì báo người dùng mở phiên agent mới để dùng bản mới. Lệnh báo chưa có token hay chưa có Python thì báo người dùng tự chạy lệnh cài không có cờ cập nhật (lệnh đó hỏi token).

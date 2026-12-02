@@ -10,7 +10,7 @@ Bộ skill để agent (Claude Code, Codex) tải một đề luyện thi TOPIK 
 iex ((irm https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.ps1) -replace '^\uFEFF')
 ```
 
-Trong repo thì bấm đúp `install.cmd`. Script hỏi cài cho Claude Code, Codex hay cả hai, chép skill, rồi hỏi địa chỉ API và token và lưu thành biến môi trường của tài khoản (còn sau khi khởi động lại). Chạy lại script để cập nhật skill hoặc đổi token. Xong thì mở lại terminal và ứng dụng agent.
+Trong repo thì bấm đúp `install.cmd`. Script hỏi cài cho Claude Code, Codex hay cả hai, chép skill, rồi hỏi token và lưu thành biến môi trường của tài khoản (còn sau khi khởi động lại). Chạy lại script để đổi token. Xong thì mở lại terminal và ứng dụng agent.
 
 **macOS, Linux:** chạy một lệnh, không cần tải repo:
 
@@ -45,11 +45,24 @@ Sandbox của Codex chỉ cho ghi file trong thư mục đang làm việc, nên 
 Admin tạo token API cho tài khoản editor ở trang Token API của web admin, rồi người tải đề đặt:
 
 ```bash
-export TOPIK_API_URL=https://<api của web>
 export TOPIK_API_TOKEN=tpk_...
 ```
 
-Token không xuất bản, ẩn hay xoá được đề.
+Token không xuất bản, ẩn hay xoá được đề. Địa chỉ API không cần đặt: skill đọc ở `https://topik-web.artteiv.workers.dev/api-config.json`, nên server API đổi chỗ thì không phải sửa gì ở máy người tải đề. `TOPIK_API_URL` chỉ dùng khi không đọc được file đó.
+
+## Cập nhật
+
+Nói với agent "cập nhật skill tải đề". Skill có sẵn lệnh cập nhật: tải bản mới từ GitHub, thay skill ở chỗ đã cài, giữ token. Tự chạy thì thêm `--update` (macOS, Linux) hoặc `-Update` (Windows) vào lệnh cài:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.sh) --update
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.ps1) -replace '^\uFEFF')) -Update
+```
+
+Bản cài trước ngày 03/12/2026 chưa có lệnh này trong skill: chạy tay một lần như trên.
 
 ## Dùng
 

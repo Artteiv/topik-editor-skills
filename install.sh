@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
-# Cài skill topik-exam-upload trên macOS (hoặc Linux) và lưu TOPIK_API_URL, TOPIK_API_TOKEN
+# Cài skill topik-exam-upload trên macOS (hoặc Linux) và lưu TOPIK_API_TOKEN
 # vào ~/.config/topik/agent.env (quyền 600), nạp từ ~/.zshenv (mọi lần chạy zsh, kể cả agent chạy zsh -lc).
-# Chạy trong repo: bash install.sh [claude|codex|both]
+# Địa chỉ API không cần đặt: skill đọc ở /api-config.json của web.
+# Chạy trong repo: bash install.sh [claude|codex|both] [--update]
 # Chạy từ GitHub: bash <(curl -fsSL https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.sh)
+# --update: không hỏi gì (agent chạy được), thay skill ở chỗ đã cài, giữ token.
+#   bash <(curl -fsSL https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.sh) --update
 set -euo pipefail
+
+update=false; agent=""
+for arg in "$@"; do
+  case $arg in --update) update=true ;; *) agent=$arg ;; esac
+done
 
 here=$(cd "$(dirname "$0")" && pwd)
 skill="$here/skills/topik-exam-upload"
@@ -16,7 +24,16 @@ if [ ! -d "$skill" ]; then
   [ -d "$skill" ] || { echo "Tải về không thấy thư mục skill." >&2; exit 1; }
 fi
 
-agent=${1:-}
+if $update && [ -z "$agent" ]; then
+  # Cập nhật đúng nơi đã cài
+  has_claude=false; has_codex=false
+  [ -d "$HOME/.claude/skills/topik-exam-upload" ] && has_claude=true
+  [ -d "$HOME/.agents/skills/topik-exam-upload" ] && has_codex=true
+  if $has_claude && $has_codex; then agent=both
+  elif $has_claude; then agent=claude
+  elif $has_codex; then agent=codex; fi
+  [ -n "$agent" ] || { echo "Chưa cài skill ở ~/.claude/skills hay ~/.agents/skills. Chạy lệnh cài không có --update." >&2; exit 1; }
+fi
 if [ -z "$agent" ]; then
   echo "Cài cho agent nào?"
   echo "  1. Claude Code"
@@ -40,28 +57,22 @@ for dir in "${targets[@]}"; do
 done
 
 env_file="$HOME/.config/topik/agent.env"
-old_url=""; old_token=""
-if [ -f "$env_file" ]; then
-  old_url=$(set +u; . "$env_file"; echo "${TOPIK_API_URL:-}")
-  old_token=$(set +u; . "$env_file"; echo "${TOPIK_API_TOKEN:-}")
+if $update; then
+  [ -f "$env_file" ] && echo "Giữ token ở $env_file" || echo "Cảnh báo: chưa có $env_file. Chạy lệnh cài không có --update để nhập token." >&2
+else
+  old_token=""
+  [ -f "$env_file" ] && old_token=$(set +u; . "$env_file"; echo "${TOPIK_API_TOKEN:-}")
+  read -r -s -p "Token API (tpk_..., không hiện khi gõ; Enter để giữ token cũ): " token; echo
+  token=${token:-$old_token}
+  [ -n "$token" ] || { echo "Chưa có token." >&2; exit 1; }
+  case "$token" in *"'"*) echo "Token không được chứa dấu nháy đơn." >&2; exit 1 ;; esac
+  mkdir -p "$(dirname "$env_file")"
+  umask 077
+  # Không ghi TOPIK_API_URL: địa chỉ cũ còn lại sẽ thành sai khi server đổi
+  printf "export TOPIK_API_TOKEN='%s'\n" "$token" >"$env_file"
+  chmod 600 "$env_file"
+  echo "Đã lưu TOPIK_API_TOKEN vào $env_file"
 fi
-
-prompt="Địa chỉ API (vd https://api.example.com)"
-[ -n "$old_url" ] && prompt="$prompt [Enter để giữ $old_url]"
-read -r -p "$prompt: " url
-url=${url%/}; url=${url:-$old_url}
-case $url in http://*|https://*) ;; *) echo "Địa chỉ API phải bắt đầu bằng http:// hoặc https://" >&2; exit 1 ;; esac
-
-read -r -s -p "Token API (tpk_..., không hiện khi gõ; Enter để giữ token cũ): " token; echo
-token=${token:-$old_token}
-[ -n "$token" ] || { echo "Chưa có token." >&2; exit 1; }
-case "$url$token" in *"'"*) echo "Địa chỉ hoặc token không được chứa dấu nháy đơn." >&2; exit 1 ;; esac
-
-mkdir -p "$(dirname "$env_file")"
-umask 077
-printf "export TOPIK_API_URL='%s'\nexport TOPIK_API_TOKEN='%s'\n" "$url" "$token" >"$env_file"
-chmod 600 "$env_file"
-echo "Đã lưu TOPIK_API_URL và TOPIK_API_TOKEN vào $env_file"
 
 line='[ -f "$HOME/.config/topik/agent.env" ] && . "$HOME/.config/topik/agent.env"'
 for rc in "$HOME/.zshenv" "$HOME/.bashrc"; do
@@ -74,7 +85,7 @@ py_ok() { python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/n
 if ! py_ok; then
   # python3 có sẵn của macOS là 3.9, skill cần 3.10 trở lên.
   echo "Chưa có python3 bản 3.10 trở lên (skill cần lệnh này)."
-  if command -v brew >/dev/null; then
+  if ! $update && command -v brew >/dev/null; then
     read -r -p "Cài Python bằng Homebrew? (Y/n): " ans
     case $ans in [nN]*) ;; *) brew install python && hash -r ;; esac
   fi
@@ -83,4 +94,8 @@ if ! py_ok; then
 fi
 
 echo
-echo "Xong. Mở terminal mới (hoặc chạy: . $env_file) và mở lại ứng dụng Claude/Codex để nhận biến."
+if $update; then
+  echo "Đã cập nhật. Skill mới có hiệu lực từ phiên agent mới."
+else
+  echo "Xong. Mở terminal mới (hoặc chạy: . $env_file) và mở lại ứng dụng Claude/Codex để nhận biến."
+fi

@@ -1,8 +1,11 @@
-﻿# Cài skill topik-exam-upload trên Windows và lưu TOPIK_API_URL, TOPIK_API_TOKEN
+﻿# Cài skill topik-exam-upload trên Windows và lưu TOPIK_API_TOKEN
 # vào biến môi trường của tài khoản người dùng (còn nguyên sau khi khởi động lại).
+# Địa chỉ API không cần đặt: skill đọc ở /api-config.json của web.
 # Chạy từ GitHub (trong PowerShell): iex ((irm https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.ps1) -replace '^\uFEFF')
-# Chạy trong repo: bấm đúp install.cmd, hoặc: powershell -ExecutionPolicy Bypass -File install.ps1 [-Agent claude|codex|both]
-param([ValidateSet('claude', 'codex', 'both')][string]$Agent)
+# Chạy trong repo: bấm đúp install.cmd, hoặc: powershell -ExecutionPolicy Bypass -File install.ps1 [-Agent claude|codex|both] [-Update]
+# -Update: không hỏi gì (agent chạy được), thay skill ở chỗ đã cài, giữ token. Từ GitHub:
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.ps1) -replace '^\uFEFF')) -Update
+param([ValidateSet('claude', 'codex', 'both')][string]$Agent, [switch]$Update)
 $ErrorActionPreference = 'Stop'
 
 $skill = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'skills\topik-exam-upload' } else { '' }
@@ -15,6 +18,16 @@ if (-not $skill -or -not (Test-Path $skill)) {
     Expand-Archive "$tmp\repo.zip" $tmp
     $skill = "$tmp\topik-editor-skills-main\skills\topik-exam-upload"
     if (-not (Test-Path $skill)) { throw 'Tải về không thấy thư mục skill.' }
+}
+
+if ($Update -and -not $Agent) {
+    # Cập nhật đúng nơi đã cài
+    $hasClaude = Test-Path (Join-Path $HOME '.claude\skills\topik-exam-upload')
+    $hasCodex = Test-Path (Join-Path $HOME '.agents\skills\topik-exam-upload')
+    if ($hasClaude -and $hasCodex) { $Agent = 'both' }
+    elseif ($hasClaude) { $Agent = 'claude' }
+    elseif ($hasCodex) { $Agent = 'codex' }
+    else { throw 'Chưa cài skill ở ~\.claude\skills hay ~\.agents\skills. Chạy lệnh cài không có -Update.' }
 }
 
 if (-not $Agent) {
@@ -38,22 +51,18 @@ foreach ($dir in $targets) {
     Write-Host "Đã chép skill vào $dest"
 }
 
-$oldUrl = [Environment]::GetEnvironmentVariable('TOPIK_API_URL', 'User')
-$prompt = 'Địa chỉ API (vd https://api.example.com)'
-if ($oldUrl) { $prompt += " [Enter để giữ $oldUrl]" }
-$url = (Read-Host $prompt).Trim().TrimEnd('/')
-if (-not $url) { $url = $oldUrl }
-if ($url -notmatch '^https?://') { throw 'Địa chỉ API phải bắt đầu bằng http:// hoặc https://' }
-
-$secure = Read-Host 'Token API (tpk_..., không hiện khi gõ; Enter để giữ token cũ)' -AsSecureString
-$token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)).Trim()
-if (-not $token) { $token = [Environment]::GetEnvironmentVariable('TOPIK_API_TOKEN', 'User') }
-if (-not $token) { throw 'Chưa có token.' }
-
-# Phạm vi User: lưu trong registry của tài khoản, không cần quyền admin.
-[Environment]::SetEnvironmentVariable('TOPIK_API_URL', $url, 'User')
-[Environment]::SetEnvironmentVariable('TOPIK_API_TOKEN', $token, 'User')
-Write-Host 'Đã lưu TOPIK_API_URL và TOPIK_API_TOKEN cho tài khoản này.'
+$oldToken = [Environment]::GetEnvironmentVariable('TOPIK_API_TOKEN', 'User')
+if ($Update) {
+    if ($oldToken) { Write-Host 'Giữ token đã lưu.' } else { Write-Warning 'Chưa có TOPIK_API_TOKEN. Chạy lệnh cài không có -Update để nhập token.' }
+} else {
+    $secure = Read-Host 'Token API (tpk_..., không hiện khi gõ; Enter để giữ token cũ)' -AsSecureString
+    $token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)).Trim()
+    if (-not $token) { $token = $oldToken }
+    if (-not $token) { throw 'Chưa có token.' }
+    # Phạm vi User: lưu trong registry của tài khoản, không cần quyền admin.
+    [Environment]::SetEnvironmentVariable('TOPIK_API_TOKEN', $token, 'User')
+    Write-Host 'Đã lưu TOPIK_API_TOKEN cho tài khoản này.'
+}
 
 # Chạy thử thay vì Get-Command: Windows có sẵn python3.exe giả (mở Store) khi chưa cài Python.
 function Test-Python {
@@ -61,7 +70,9 @@ function Test-Python {
 }
 if (-not (Test-Python)) {
     Write-Host 'Chưa có python3 bản 3.10 trở lên (skill cần lệnh này).'
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+    if ($Update) {
+        Write-Warning 'Chưa gọi được python3 bản 3.10+. Chạy lệnh cài không có -Update để cài Python.'
+    } elseif (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
         Write-Warning 'Không có winget. Cài Python 3.12 từ Microsoft Store (bản Store có lệnh python3), rồi chạy: python3 --version'
     } elseif ((Read-Host 'Cài Python 3.12 từ Microsoft Store bằng winget? (Y/n)') -notmatch '^[nN]') {
         # Bản Store có lệnh python3; bản python.org chỉ có python và py.
@@ -71,4 +82,5 @@ if (-not (Test-Python)) {
 }
 
 Write-Host ''
-Write-Host 'Xong. Đóng hẳn rồi mở lại terminal và ứng dụng Claude/Codex để chúng nhận biến mới.'
+if ($Update) { Write-Host 'Đã cập nhật. Skill mới có hiệu lực từ phiên agent mới.' }
+else { Write-Host 'Xong. Đóng hẳn rồi mở lại terminal và ứng dụng Claude/Codex để chúng nhận biến mới.' }
