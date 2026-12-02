@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Command-line client of the TOPIK exam API for the topik-exam-upload skill.
 
-Python 3.10+, standard library only. Reads TOPIK_API_URL and TOPIK_API_TOKEN
-from the environment, or from ~/.config/topik/agent.env (written by the
-installer) when the agent's shell did not load it; never prints the token.
+Python 3.10+, standard library only. Reads TOPIK_API_TOKEN from the
+environment, or from ~/.config/topik/agent.env (written by the installer) when
+the agent's shell did not load it; never prints the token. The API address
+comes from the web's /api-config.json; TOPIK_API_URL is read only when that
+file cannot be.
 
 Every call that writes (POST, PUT, PATCH, DELETE) is appended to the upload
 log (method, path, status, no body): the file in TOPIK_UPLOAD_LOG, else
@@ -39,6 +41,10 @@ MARKS = "①②③④"
 # ---------------------------------------------------------------- HTTP
 
 ENV_FILE = Path.home() / ".config" / "topik" / "agent.env"
+# The web's address never changes; the API's can. Every web build publishes
+# the API it talks to at /api-config.json.
+WEB_URL = "https://topik-web.artteiv.workers.dev"
+_base: str | None = None
 
 
 def load_env_file() -> None:
@@ -67,12 +73,51 @@ def log_target() -> str | None:
     return "upload-log.md" if Path("upload-log.md").is_file() else None
 
 
+def published_api_url() -> str | None:
+    web = os.environ.get("TOPIK_WEB_URL", WEB_URL).rstrip("/")
+    try:
+        # Cloudflare answers 403 to urllib's default User-Agent
+        req = urllib.request.Request(
+            web + "/api-config.json",
+            headers={"User-Agent": "topik-exam-upload"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            url = json.loads(r.read()).get("api_url") or ""
+    # A web build without the file answers with index.html: not JSON
+    except (urllib.error.URLError, TimeoutError, ValueError) as e:
+        print(f"cannot read {web}/api-config.json: {e}", file=sys.stderr)
+        return None
+    return url.rstrip("/") or None
+
+
 def base() -> str:
-    load_env_file()
-    url = os.environ.get("TOPIK_API_URL", "").rstrip("/")
-    if not url or not os.environ.get("TOPIK_API_TOKEN"):
-        sys.exit("TOPIK_API_URL and TOPIK_API_TOKEN must be set")
-    return url
+    """The API the web publishes; TOPIK_API_URL only when the web cannot be
+    read, so a stale TOPIK_API_URL never wins."""
+    global _base
+    if _base is None:
+        load_env_file()
+        if not os.environ.get("TOPIK_API_TOKEN"):
+            sys.exit("TOPIK_API_TOKEN must be set")
+        _base = published_api_url()
+        if not _base:
+            _base = os.environ.get("TOPIK_API_URL", "").rstrip("/")
+            if not _base:
+                sys.exit(f"no API address: {WEB_URL}/api-config.json "
+                         "unreadable and TOPIK_API_URL not set")
+            print(f"using TOPIK_API_URL={_base}", file=sys.stderr)
+    return _base
+
+
+def switch_base() -> bool:
+    """After the API stops answering: move to the API the web now publishes.
+    False when the web publishes the same address, or nothing."""
+    global _base
+    url = published_api_url()
+    if not url or url == _base:
+        return False
+    print(f"API moved: {_base} -> {url} (from the web's api-config.json)",
+          file=sys.stderr)
+    _base = url
+    return True
 
 
 def log_write(method: str, path: str, status) -> None:
@@ -87,7 +132,10 @@ def log_write(method: str, path: str, status) -> None:
 def request(method: str, path: str, body=None, raw: bytes | None = None,
             content_type: str | None = None, auth: bool = True,
             want_bytes: bool = False):
-    url = path if path.startswith("http") else base() + path
+    absolute = path.startswith("http")
+    switched = False
+    if not absolute:
+        base()  # loads the token from ENV_FILE before the header needs it
     headers = {}
     if auth:
         headers["Authorization"] = "Bearer " + os.environ["TOPIK_API_TOKEN"]
@@ -98,6 +146,7 @@ def request(method: str, path: str, body=None, raw: bytes | None = None,
     elif content_type:
         headers["Content-Type"] = content_type
     for attempt in range(5):
+        url = path if absolute else base() + path
         req = urllib.request.Request(url, data=data, headers=headers,
                                      method=method)
         try:
@@ -127,7 +176,15 @@ def request(method: str, path: str, body=None, raw: bytes | None = None,
             if method == "GET" and attempt < 2:
                 time.sleep(5)
                 continue
-            sys.exit(f"{method} {path}: {e.reason}")
+            # Unreachable: the address may be stale. Only a read moves on its
+            # own; a write may have landed, and the next command reads the
+            # new address anyway.
+            if (method == "GET" and not absolute and not switched
+                    and switch_base()):
+                switched = True
+                continue
+            sys.exit(f"{method} {url}: {e.reason}. The web publishes "
+                     f"{published_api_url() or 'no API address'}")
 
 
 def data(resp):
