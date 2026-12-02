@@ -1,6 +1,6 @@
 # Route API dùng khi tải đề
 
-Gốc là `api_url` trong `https://topik-web.artteiv.workers.dev/api-config.json` (không đọc được thì `$TOPIK_API_URL`). Mọi route gửi `Authorization: Bearer $TOPIK_API_TOKEN`. Thành công trả `{"status": true, "data": …}`, lỗi trả `{"message", "statusCode"}`; `message` là mã (`media_not_in_group`) hoặc mảng câu lỗi. Trường lạ bị từ chối với `400 property X should not exist`. Danh sách đủ route: `GET /docs-json` (OpenAPI).
+Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SKILL.md bước 0): `dev` lấy `api_url` trong `https://topik-web.artteiv.workers.dev/api-config.json`, `local` là `http://localhost:3847`. Mọi route gửi `Authorization: Bearer <token của môi trường đó>`. Thành công trả `{"status": true, "data": …}`, lỗi trả `{"message", "statusCode"}`; `message` là mã (`media_not_in_group`) hoặc mảng câu lỗi. Trường lạ bị từ chối với `400 property X should not exist`. Danh sách đủ route: `GET /docs-json` (OpenAPI).
 
 `scripts/topik.py` gọi sẵn các route dưới đây. Route không có lệnh riêng thì gọi bằng `topik call <METHOD> <path> [--body file.json]`.
 

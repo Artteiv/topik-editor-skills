@@ -1,9 +1,9 @@
-﻿# Cài skill topik-exam-upload trên Windows và lưu TOPIK_API_TOKEN
-# vào biến môi trường của tài khoản người dùng (còn nguyên sau khi khởi động lại).
+﻿# Cài skill topik-exam-upload trên Windows và lưu môi trường mặc định (TOPIK_ENV), token từng
+# môi trường (TOPIK_API_TOKEN_LOCAL, _DEV, _PRODUCTION) vào biến môi trường của tài khoản người dùng (còn nguyên sau khi khởi động lại).
 # Địa chỉ API không cần đặt: skill đọc ở /api-config.json của web.
 # Chạy từ GitHub (trong PowerShell): iex ((irm https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.ps1) -replace '^\uFEFF')
 # Chạy trong repo: bấm đúp install.cmd, hoặc: powershell -ExecutionPolicy Bypass -File install.ps1 [-Agent claude|codex|both] [-Update]
-# -Update: không hỏi gì (agent chạy được), thay skill ở chỗ đã cài, giữ token. Từ GitHub:
+# -Update: không hỏi gì (agent chạy được), thay skill ở chỗ đã cài, giữ token và môi trường. Từ GitHub:
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.ps1) -replace '^\uFEFF')) -Update
 param([ValidateSet('claude', 'codex', 'both')][string]$Agent, [switch]$Update)
 $ErrorActionPreference = 'Stop'
@@ -51,17 +51,39 @@ foreach ($dir in $targets) {
     Write-Host "Đã chép skill vào $dest"
 }
 
-$oldToken = [Environment]::GetEnvironmentVariable('TOPIK_API_TOKEN', 'User')
+$envs = 'local', 'dev', 'production'
+function Get-Saved($name) { [Environment]::GetEnvironmentVariable($name, 'User') }
 if ($Update) {
-    if ($oldToken) { Write-Host 'Giữ token đã lưu.' } else { Write-Warning 'Chưa có TOPIK_API_TOKEN. Chạy lệnh cài không có -Update để nhập token.' }
+    if ((Get-Saved 'TOPIK_ENV') -or (Get-Saved 'TOPIK_API_TOKEN')) { Write-Host 'Giữ token và môi trường đã lưu.' }
+    else { Write-Warning 'Chưa có token. Chạy lệnh cài không có -Update để nhập token.' }
 } else {
-    $secure = Read-Host 'Token API (tpk_..., không hiện khi gõ; Enter để giữ token cũ)' -AsSecureString
-    $token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)).Trim()
-    if (-not $token) { $token = $oldToken }
-    if (-not $token) { throw 'Chưa có token.' }
+    $oldEnv = Get-Saved 'TOPIK_ENV'; if (-not $oldEnv) { $oldEnv = 'dev' }
+    $defaultEnv = (Read-Host "Môi trường mặc định (local, dev, production) [Enter để giữ $oldEnv]").Trim()
+    if (-not $defaultEnv) { $defaultEnv = $oldEnv }
+    if ($defaultEnv -notin $envs) { throw 'Môi trường phải là local, dev hoặc production.' }
+
+    Write-Host 'Token API của từng môi trường (tpk_..., không hiện khi gõ). Enter để giữ token cũ, hoặc bỏ qua môi trường không dùng.'
+    $tokens = @{}
+    foreach ($e in $envs) {
+        $name = 'TOPIK_API_TOKEN_' + $e.ToUpper()
+        $old = Get-Saved $name
+        # Bản cài cũ chỉ có một TOPIK_API_TOKEN: coi là token của môi trường mặc định
+        if (-not $old -and $e -eq $defaultEnv) { $old = Get-Saved 'TOPIK_API_TOKEN' }
+        $hint = if ($old) { 'giữ token cũ' } else { 'bỏ qua' }
+        $secure = Read-Host "  $e [Enter để $hint]" -AsSecureString
+        $token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)).Trim()
+        if (-not $token) { $token = $old }
+        if ($token) { $tokens[$name] = $token }
+    }
+    if ($tokens.Count -eq 0) { throw 'Chưa có token nào.' }
+
     # Phạm vi User: lưu trong registry của tài khoản, không cần quyền admin.
-    [Environment]::SetEnvironmentVariable('TOPIK_API_TOKEN', $token, 'User')
-    Write-Host 'Đã lưu TOPIK_API_TOKEN cho tài khoản này.'
+    [Environment]::SetEnvironmentVariable('TOPIK_ENV', $defaultEnv, 'User')
+    foreach ($name in $tokens.Keys) { [Environment]::SetEnvironmentVariable($name, $tokens[$name], 'User') }
+    # Biến của bản cài cũ: địa chỉ cũ sẽ thành sai khi server đổi
+    [Environment]::SetEnvironmentVariable('TOPIK_API_URL', $null, 'User')
+    [Environment]::SetEnvironmentVariable('TOPIK_API_TOKEN', $null, 'User')
+    Write-Host "Đã lưu môi trường mặc định $defaultEnv và token cho tài khoản này."
 }
 
 # Chạy thử thay vì Get-Command: Windows có sẵn python3.exe giả (mở Store) khi chưa cài Python.

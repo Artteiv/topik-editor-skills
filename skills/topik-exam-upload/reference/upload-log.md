@@ -5,6 +5,7 @@
 ~~~markdown
 # Tải đề: HOT TOPIK ĐỎ 2020 – Đề 01
 
+- Môi trường: dev (`https://topikcohieu.duckdns.org`)
 - Đề: `<exam id>`, TOPIK II, bản nháp
 - File: exam.pdf → `<media id>`; listening.mp3 → `<media id>`; answers-transcripts.pdf → `<media id>`
 - Lần nhập đề: job `<id>`, đọc 1: 104/104, đọc 2: lỗi `gemini_http_503`

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Cài skill topik-exam-upload trên macOS (hoặc Linux) và lưu TOPIK_API_TOKEN
-# vào ~/.config/topik/agent.env (quyền 600), nạp từ ~/.zshenv (mọi lần chạy zsh, kể cả agent chạy zsh -lc).
+# Cài skill topik-exam-upload trên macOS (hoặc Linux) và lưu môi trường mặc định (TOPIK_ENV),
+# token từng môi trường (TOPIK_API_TOKEN_LOCAL, _DEV, _PRODUCTION) vào ~/.config/topik/agent.env (quyền 600), nạp từ ~/.zshenv (mọi lần chạy zsh, kể cả agent chạy zsh -lc).
 # Địa chỉ API không cần đặt: skill đọc ở /api-config.json của web.
 # Chạy trong repo: bash install.sh [claude|codex|both] [--update]
 # Chạy từ GitHub: bash <(curl -fsSL https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.sh)
-# --update: không hỏi gì (agent chạy được), thay skill ở chỗ đã cài, giữ token.
+# --update: không hỏi gì (agent chạy được), thay skill ở chỗ đã cài, giữ token và môi trường.
 #   bash <(curl -fsSL https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.sh) --update
 set -euo pipefail
 
@@ -57,21 +57,46 @@ for dir in "${targets[@]}"; do
 done
 
 env_file="$HOME/.config/topik/agent.env"
+envs="local dev production"
+# Giá trị đang lưu, đọc trong subshell để không lẫn biến của script
+saved() { [ -f "$env_file" ] && (set +u; . "$env_file"; eval "echo \"\${$1:-}\"") || true; }
 if $update; then
   [ -f "$env_file" ] && echo "Giữ token ở $env_file" || echo "Cảnh báo: chưa có $env_file. Chạy lệnh cài không có --update để nhập token." >&2
 else
-  old_token=""
-  [ -f "$env_file" ] && old_token=$(set +u; . "$env_file"; echo "${TOPIK_API_TOKEN:-}")
-  read -r -s -p "Token API (tpk_..., không hiện khi gõ; Enter để giữ token cũ): " token; echo
-  token=${token:-$old_token}
-  [ -n "$token" ] || { echo "Chưa có token." >&2; exit 1; }
-  case "$token" in *"'"*) echo "Token không được chứa dấu nháy đơn." >&2; exit 1 ;; esac
+  old_env=$(saved TOPIK_ENV); old_env=${old_env:-dev}
+  read -r -p "Môi trường mặc định (local, dev, production) [Enter để giữ $old_env]: " default_env
+  default_env=${default_env:-$old_env}
+  case " $envs " in *" $default_env "*) ;; *) echo "Môi trường phải là local, dev hoặc production." >&2; exit 1 ;; esac
+
+  echo "Token API của từng môi trường (tpk_..., không hiện khi gõ). Enter để giữ token cũ, hoặc bỏ qua môi trường không dùng."
+  lines="export TOPIK_ENV='$default_env'"
+  have_token=false
+  for env in $envs; do
+    name="TOPIK_API_TOKEN_$(echo "$env" | tr a-z A-Z)"
+    old=$(saved "$name")
+    # Bản cài cũ chỉ có một TOPIK_API_TOKEN: coi là token của môi trường mặc định
+    [ -z "$old" ] && [ "$env" = "$default_env" ] && old=$(saved TOPIK_API_TOKEN)
+    hint="bỏ qua"; [ -n "$old" ] && hint="giữ token cũ"
+    read -r -s -p "  $env [Enter để $hint]: " token; echo
+    token=${token:-$old}
+    [ -n "$token" ] || continue
+    case "$token" in *"'"*) echo "Token không được chứa dấu nháy đơn." >&2; exit 1 ;; esac
+    lines="$lines
+export $name='$token'"
+    have_token=true
+  done
+  $have_token || { echo "Chưa có token nào." >&2; exit 1; }
+
+  # Giữ cấu hình tự thêm (TOPIK_WEB_URL_PRODUCTION...), bỏ biến script quản lý và
+  # TOPIK_API_URL, TOPIK_API_TOKEN của bản cài cũ (địa chỉ cũ sẽ thành sai khi server đổi)
+  kept=""
+  [ -f "$env_file" ] && kept=$(grep -E '^(export )?TOPIK_' "$env_file" |
+    grep -vE '^(export )?TOPIK_(ENV|API_URL|API_TOKEN|API_TOKEN_(LOCAL|DEV|PRODUCTION))=' || true)
   mkdir -p "$(dirname "$env_file")"
   umask 077
-  # Không ghi TOPIK_API_URL: địa chỉ cũ còn lại sẽ thành sai khi server đổi
-  printf "export TOPIK_API_TOKEN='%s'\n" "$token" >"$env_file"
+  printf '%s\n' "$lines" ${kept:+"$kept"} >"$env_file"
   chmod 600 "$env_file"
-  echo "Đã lưu TOPIK_API_TOKEN vào $env_file"
+  echo "Đã lưu môi trường mặc định $default_env và token vào $env_file"
 fi
 
 line='[ -f "$HOME/.config/topik/agent.env" ] && . "$HOME/.config/topik/agent.env"'

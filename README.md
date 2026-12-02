@@ -10,7 +10,7 @@ Bộ skill để agent (Claude Code, Codex) tải một đề luyện thi TOPIK 
 iex ((irm https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.ps1) -replace '^\uFEFF')
 ```
 
-Trong repo thì bấm đúp `install.cmd`. Script hỏi cài cho Claude Code, Codex hay cả hai, chép skill, rồi hỏi token và lưu thành biến môi trường của tài khoản (còn sau khi khởi động lại). Chạy lại script để đổi token. Xong thì mở lại terminal và ứng dụng agent.
+Trong repo thì bấm đúp `install.cmd`. Script hỏi cài cho Claude Code, Codex hay cả hai, chép skill, rồi hỏi môi trường mặc định và token của từng môi trường, lưu thành biến môi trường của tài khoản (còn sau khi khởi động lại). Chạy lại script để thêm hay đổi token: Enter để giữ token cũ. Xong thì mở lại terminal và ứng dụng agent.
 
 **macOS, Linux:** chạy một lệnh, không cần tải repo:
 
@@ -38,21 +38,27 @@ Cần Python 3.10 trở lên. Script chỉ dùng thư viện chuẩn.
 network_access = true
 ```
 
-Sandbox của Codex chỉ cho ghi file trong thư mục đang làm việc, nên **mở Codex ở thư mục đề** (ảnh trang, `upload-log.md` nằm ở đó). Codex đọc skill ở `~/.agents/skills`. Lệnh của skill tự đọc `~/.config/topik/agent.env` nếu Codex không nạp biến môi trường. Kiểm đã nhận skill và biến: hỏi Codex "chạy `python3 ~/.agents/skills/topik-exam-upload/scripts/topik.py whoami`", phải ra `"role": "editor"`.
+Sandbox của Codex chỉ cho ghi file trong thư mục đang làm việc, nên **mở Codex ở thư mục đề** (ảnh trang, `upload-log.md` nằm ở đó). Codex đọc skill ở `~/.agents/skills`. Lệnh của skill tự đọc `~/.config/topik/agent.env` nếu Codex không nạp biến môi trường. Kiểm đã nhận skill và biến: hỏi Codex "chạy `python3 ~/.agents/skills/topik-exam-upload/scripts/topik.py whoami`", phải ra `"role": "editor"` và đúng `"env"`.
 
 ## Cấu hình
 
-Admin tạo token API cho tài khoản editor ở trang Token API của web admin, rồi người tải đề đặt:
+Skill tải đề lên một trong ba môi trường, mỗi môi trường một token (token của DB nào chỉ dùng được ở DB đó):
 
-```bash
-export TOPIK_API_TOKEN=tpk_...
-```
+| Môi trường | Địa chỉ API | Token |
+|---|---|---|
+| `local` | `http://localhost:3847` (đổi bằng `TOPIK_API_URL_LOCAL`) | `TOPIK_API_TOKEN_LOCAL` |
+| `dev` | đọc ở `https://topik-web.artteiv.workers.dev/api-config.json` | `TOPIK_API_TOKEN_DEV` |
+| `production` | chưa có tên miền: đặt `TOPIK_WEB_URL_PRODUCTION` (web có `/api-config.json`) hoặc `TOPIK_API_URL_PRODUCTION` | `TOPIK_API_TOKEN_PRODUCTION` |
 
-Token không xuất bản, ẩn hay xoá được đề. Địa chỉ API không cần đặt: skill đọc ở `https://topik-web.artteiv.workers.dev/api-config.json`, nên server API đổi chỗ thì không phải sửa gì ở máy người tải đề. `TOPIK_API_URL` chỉ dùng khi không đọc được file đó.
+Admin tạo token cho tài khoản editor ở trang Token API của web admin **trên đúng môi trường đó**, rồi người tải đề chạy lại lệnh cài và dán token vào môi trường tương ứng. Token không xuất bản, ẩn hay xoá được đề.
+
+`TOPIK_ENV` là môi trường mặc định (lệnh cài hỏi; không đặt thì `dev`). Muốn tải lên môi trường khác thì nói với agent, ví dụ "tải lên local". Agent gắn thư mục đề với một môi trường (`.upload/env`), nên một đề không bị tải lẫn hai nơi. Biến thêm tay (`TOPIK_WEB_URL_PRODUCTION`...) đặt trong `~/.config/topik/agent.env` (macOS, Linux) hoặc biến môi trường của tài khoản (Windows); lệnh cài giữ nguyên chúng.
+
+Bản cài cũ chỉ có `TOPIK_API_TOKEN`: script vẫn dùng nó khi môi trường chưa có token riêng. Chạy lại lệnh cài thì nó thành token của môi trường mặc định.
 
 ## Cập nhật
 
-Nói với agent "cập nhật skill tải đề". Skill có sẵn lệnh cập nhật: tải bản mới từ GitHub, thay skill ở chỗ đã cài, giữ token. Tự chạy thì thêm `--update` (macOS, Linux) hoặc `-Update` (Windows) vào lệnh cài:
+Nói với agent "cập nhật skill tải đề". Skill có sẵn lệnh cập nhật: tải bản mới từ GitHub, thay skill ở chỗ đã cài, giữ token và môi trường mặc định. Tự chạy thì thêm `--update` (macOS, Linux) hoặc `-Update` (Windows) vào lệnh cài:
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.sh) --update
