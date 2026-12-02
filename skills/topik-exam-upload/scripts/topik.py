@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Command-line client of the TOPIK exam API for the topik-exam-upload skill.
 
-Python 3.10+, standard library only. Reads TOPIK_API_TOKEN from the
-environment, or from ~/.config/topik/agent.env (written by the installer) when
-the agent's shell did not load it; never prints the token. The API address
-comes from the web's /api-config.json; TOPIK_API_URL is read only when that
-file cannot be.
+Python 3.10+, standard library only. Talks to one environment: local, dev or
+production. The exam folder's .upload/env (written by `topik use`) picks it,
+else TOPIK_ENV, else dev. Each has its own token, TOPIK_API_TOKEN_<ENV>, read
+from the environment or from ~/.config/topik/agent.env (written by the
+installer) when the agent's shell did not load it; never prints the token.
+The API address comes from the environment's web (/api-config.json), else
+TOPIK_API_URL_<ENV>; local defaults to http://localhost:3847.
 
 Every call that writes (POST, PUT, PATCH, DELETE) is appended to the upload
 log (method, path, status, no body): the file in TOPIK_UPLOAD_LOG, else
@@ -41,9 +43,14 @@ MARKS = "①②③④"
 # ---------------------------------------------------------------- HTTP
 
 ENV_FILE = Path.home() / ".config" / "topik" / "agent.env"
-# The web's address never changes; the API's can. Every web build publishes
-# the API it talks to at /api-config.json.
-WEB_URL = "https://topik-web.artteiv.workers.dev"
+ENVS = ("local", "dev", "production")
+# A web's address never changes; its API's can. Every web build publishes the
+# API it talks to at /api-config.json. local has no web build to ask, and
+# production has no domain yet: TOPIK_WEB_URL_PRODUCTION sets it.
+WEB_URLS = {"dev": "https://topik-web.artteiv.workers.dev"}
+API_URLS = {"local": "http://localhost:3847"}
+# Pins an exam folder to one environment, so an upload never mixes two
+PIN_FILE = Path(".upload") / "env"
 _base: str | None = None
 
 
@@ -73,8 +80,34 @@ def log_target() -> str | None:
     return "upload-log.md" if Path("upload-log.md").is_file() else None
 
 
-def published_api_url() -> str | None:
-    web = os.environ.get("TOPIK_WEB_URL", WEB_URL).rstrip("/")
+def per_env(name: str, env: str) -> str:
+    return os.environ.get(f"{name}_{env.upper()}", "").rstrip("/")
+
+
+def target_env() -> str:
+    load_env_file()
+    pinned = PIN_FILE.read_text().strip() if PIN_FILE.is_file() else ""
+    env = pinned or os.environ.get("TOPIK_ENV") or "dev"
+    if env not in ENVS:
+        sys.exit(f"unknown environment {env!r}: one of {', '.join(ENVS)}")
+    return env
+
+
+def token() -> str:
+    env = target_env()
+    # TOPIK_API_TOKEN: the one token of installs before environments existed
+    value = (os.environ.get(f"TOPIK_API_TOKEN_{env.upper()}")
+             or os.environ.get("TOPIK_API_TOKEN"))
+    if not value:
+        sys.exit(f"no token for {env}: set TOPIK_API_TOKEN_{env.upper()} "
+                 "(run the installer again)")
+    return value
+
+
+def published_api_url(env: str) -> str | None:
+    web = per_env("TOPIK_WEB_URL", env) or WEB_URLS.get(env, "")
+    if not web:
+        return None
     try:
         # Cloudflare answers 403 to urllib's default User-Agent
         req = urllib.request.Request(
@@ -90,20 +123,18 @@ def published_api_url() -> str | None:
 
 
 def base() -> str:
-    """The API the web publishes; TOPIK_API_URL only when the web cannot be
-    read, so a stale TOPIK_API_URL never wins."""
+    """The API the environment's web publishes; TOPIK_API_URL_<ENV> only when
+    there is no web to read, so a stale address never wins."""
     global _base
     if _base is None:
-        load_env_file()
-        if not os.environ.get("TOPIK_API_TOKEN"):
-            sys.exit("TOPIK_API_TOKEN must be set")
-        _base = published_api_url()
+        env = target_env()
+        token()
+        _base = (published_api_url(env) or per_env("TOPIK_API_URL", env)
+                 or API_URLS.get(env, ""))
         if not _base:
-            _base = os.environ.get("TOPIK_API_URL", "").rstrip("/")
-            if not _base:
-                sys.exit(f"no API address: {WEB_URL}/api-config.json "
-                         "unreadable and TOPIK_API_URL not set")
-            print(f"using TOPIK_API_URL={_base}", file=sys.stderr)
+            sys.exit(f"no API address for {env}: set TOPIK_WEB_URL_"
+                     f"{env.upper()} or TOPIK_API_URL_{env.upper()}")
+        print(f"[{env}] {_base}", file=sys.stderr)
     return _base
 
 
@@ -111,7 +142,7 @@ def switch_base() -> bool:
     """After the API stops answering: move to the API the web now publishes.
     False when the web publishes the same address, or nothing."""
     global _base
-    url = published_api_url()
+    url = published_api_url(target_env())
     if not url or url == _base:
         return False
     print(f"API moved: {_base} -> {url} (from the web's api-config.json)",
@@ -138,7 +169,7 @@ def request(method: str, path: str, body=None, raw: bytes | None = None,
         base()  # loads the token from ENV_FILE before the header needs it
     headers = {}
     if auth:
-        headers["Authorization"] = "Bearer " + os.environ["TOPIK_API_TOKEN"]
+        headers["Authorization"] = "Bearer " + token()
     data = raw
     if body is not None:
         data = json.dumps(body, ensure_ascii=False).encode()
@@ -183,8 +214,10 @@ def request(method: str, path: str, body=None, raw: bytes | None = None,
                     and switch_base()):
                 switched = True
                 continue
-            sys.exit(f"{method} {url}: {e.reason}. The web publishes "
-                     f"{published_api_url() or 'no API address'}")
+            env = target_env()
+            hint = (f". The web publishes {published_api_url(env) or 'nothing'}"
+                    if per_env("TOPIK_WEB_URL", env) or env in WEB_URLS else "")
+            sys.exit(f"{method} {url}: {e.reason}{hint}")
 
 
 def data(resp):
@@ -259,7 +292,18 @@ def norm(text: str | None) -> str:
 # ---------------------------------------------------------------- commands
 
 def cmd_whoami(a):
-    out(data(request("GET", "/v1/auth/me")))
+    me = data(request("GET", "/v1/auth/me"))
+    out({"env": target_env(), "api": base(), **me})
+
+
+def cmd_use(a):
+    pinned = PIN_FILE.read_text().strip() if PIN_FILE.is_file() else ""
+    if pinned and pinned != a.env:
+        sys.exit(f"this folder is pinned to {pinned}: its upload is there. "
+                 f"Use another folder for {a.env}.")
+    PIN_FILE.parent.mkdir(exist_ok=True)
+    PIN_FILE.write_text(a.env + "\n")
+    cmd_whoami(a)
 
 
 def cmd_find_exam(a):
@@ -593,6 +637,8 @@ def main() -> None:
 
     E = (["exam"], {"help": "exam id"})
     add("whoami", cmd_whoami, "check the token: role must be editor")
+    add("use", cmd_use, "pin this exam folder to an environment",
+        (["env"], {"choices": ENVS}))
     add("find-exam", cmd_find_exam, "exams whose title contains TITLE",
         (["title"], {}))
     add("create-exam", cmd_create_exam, "create a draft exam",

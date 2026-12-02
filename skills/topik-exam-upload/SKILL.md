@@ -21,10 +21,13 @@ Mọi lệnh dưới đây là `python3 <skill>/scripts/topik.py …` (gọi t�
 
 ## 0. Chuẩn bị
 
-1. Chỉ cần `TOPIK_API_TOKEN` trong môi trường (script tự đọc `~/.config/topik/agent.env` nếu thiếu). Không in, không ghi token ra file. Địa chỉ API không phải đặt: script đọc ở `https://topik-web.artteiv.workers.dev/api-config.json` (web công bố API nó đang dùng). `TOPIK_API_URL` chỉ dùng khi không đọc được file đó.
+1. **Chọn môi trường**: `local` (máy đang chạy API), `dev` (server thử) hoặc `production` (web thật). Người dùng nói môi trường nào thì dùng môi trường đó; không nói thì dùng mặc định (`TOPIK_ENV`, cài lúc chạy lệnh cài; không có thì `dev`). Đứng ở thư mục đề, chạy `topik use <môi trường>`: thư mục bị gắn với môi trường đó (file `.upload/env`), mọi lệnh sau trong thư mục tự dùng nó, nên một đề không bao giờ bị tải nửa nơi này nửa nơi kia. Thư mục đã gắn môi trường khác thì lệnh báo lỗi: đừng xoá `.upload/env`, báo người dùng.
+   - Mỗi lệnh in `[môi trường] địa chỉ API` ra stderr. Ghi môi trường vào `upload-log.md`.
+   - Token: mỗi môi trường một token, `TOPIK_API_TOKEN_LOCAL`, `_DEV`, `_PRODUCTION` (script tự đọc `~/.config/topik/agent.env`). Không in, không ghi token ra file. Báo `no token for <môi trường>` thì dừng, bảo người dùng chạy lại lệnh cài (mục cuối) và nhập token cho môi trường đó.
+   - Địa chỉ API không phải đặt: `dev` đọc ở `https://topik-web.artteiv.workers.dev/api-config.json` (web công bố API nó đang dùng), `local` là `http://localhost:3847`, `production` cần `TOPIK_WEB_URL_PRODUCTION` hoặc `TOPIK_API_URL_PRODUCTION` (báo `no API address` thì dừng, báo người dùng).
    - Script báo `API moved: X -> Y`: web đổi API giữa chừng, script đã tự chuyển sang Y và làm tiếp.
-   - Lỗi kết nối (`Connection refused`, hết thời gian) kèm `The web publishes Y`: Y giống địa chỉ vừa lỗi thì API đang không chạy: dừng, báo người dùng địa chỉ đó. Đừng tự đoán địa chỉ khác. Y khác thì chạy lại lệnh vừa lỗi (lệnh ghi không tự chuyển vì có thể đã ghi rồi; kiểm lại trước khi gửi lại).
-2. `topik whoami` phải ra `"role": "editor"`. Lỗi `401` thì dừng, báo người dùng token sai hoặc hết hạn.
+   - Lỗi kết nối (`Connection refused`, hết thời gian) kèm `The web publishes Y`: Y giống địa chỉ vừa lỗi thì API đang không chạy: dừng, báo người dùng địa chỉ đó. Đừng tự đoán địa chỉ khác. Y khác thì chạy lại lệnh vừa lỗi (lệnh ghi không tự chuyển vì có thể đã ghi rồi; kiểm lại trước khi gửi lại). `local` không trả lời thì API trên máy chưa chạy: dừng, báo người dùng.
+2. `topik use` in kết quả `whoami`: phải có `"role": "editor"`. Lỗi `401` thì dừng, báo người dùng token của môi trường đó sai hoặc hết hạn.
 3. Mọi file bạn tạo để trong thư mục đề, ở thư mục con `.upload/` (ảnh trang, JSON). Không để ở `/tmp`.
 4. Chạy mọi lệnh `topik` khi đang đứng ở thư mục đề (chuyển vào thư mục đó trước khi chạy). Khi đó script tự ghi mỗi lệnh ghi dữ liệu và lý do đóng cờ vào `upload-log.md` của thư mục đó (file tạo ở bước 2).
 
@@ -175,9 +178,9 @@ Viết tiếng Việt, ngắn, theo thứ tự:
 
 ## Cập nhật skill
 
-Người dùng bảo cập nhật skill này thì chạy lệnh cài lại với cờ cập nhật. Lệnh tải bản mới nhất từ GitHub (`Artteiv/topik-editor-skills`), thay skill ở chỗ đã cài, giữ token, không hỏi gì:
+Người dùng bảo cập nhật skill này thì chạy lệnh cài lại với cờ cập nhật. Lệnh tải bản mới nhất từ GitHub (`Artteiv/topik-editor-skills`), thay skill ở chỗ đã cài, giữ token và môi trường mặc định, không hỏi gì:
 
 - macOS, Linux: `bash <(curl -fsSL https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.sh) --update`
 - Windows (PowerShell): `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.ps1) -replace '^\uFEFF')) -Update`
 
-Xong thì báo người dùng mở phiên agent mới để dùng bản mới. Lệnh báo chưa có token hay chưa có Python thì báo người dùng tự chạy lệnh cài không có cờ cập nhật (lệnh đó hỏi token).
+Xong thì báo người dùng mở phiên agent mới để dùng bản mới. Lệnh báo chưa có token hay chưa có Python thì báo người dùng tự chạy lệnh cài không có cờ cập nhật (lệnh đó hỏi môi trường mặc định và token từng môi trường; bạn không chạy được vì nó hỏi trên terminal). Người dùng muốn thêm hay đổi token một môi trường cũng chạy lệnh đó: Enter để giữ token cũ của môi trường khác.
