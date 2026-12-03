@@ -42,7 +42,7 @@ Mở từng file, đừng đoán theo tên. Cần đủ:
 | Thứ | TOPIK II | TOPIK I |
 |---|---|---|
 | Đề PDF | Nghe 1–50, Viết 51–54, Đọc 1–50 (104 câu) | Nghe 1–30, Đọc 31–70 (70 câu) |
-| Audio Nghe | một file mp3 cho cả phần Nghe | như trên |
+| Audio Nghe | một file mp3 cho cả phần Nghe, hoặc thư mục track lẻ theo từng câu (30/31 file TOPIK I, 50/51 file TOPIK II) | như trên |
 | Đáp án trắc nghiệm | đủ mọi câu trắc nghiệm | như trên |
 
 Lời thoại, lời giải, bài mẫu Viết thường nằm chung file đáp án ("answers", "정답 및 해설"). Thiếu đề, audio hoặc đáp án thì **dừng**, báo người dùng thiếu gì, chưa tải gì.
@@ -62,12 +62,21 @@ Chạy lại sau khi bị ngắt: đọc `upload-log.md` trước, dùng lại �
 ```bash
 topik create-exam "HOT TOPIK ĐỎ 2020 – Đề 01" --type topik_2   # giữ id đề, id phần thi
 topik upload exam.pdf            # → media id
+# Nếu audio là thư mục nhiều track lẻ (30/31 file TOPIK I, 50/51 file TOPIK II):
+#   topik merge-audio "<thư mục track>" --out .upload/listening.mp3 --marks .upload/audio-track-marks.json
+# rồi upload .upload/listening.mp3 thay cho listening.mp3
 topik upload listening.mp3
 topik upload answers.pdf
 topik import <exam> --booklet <id đề PDF> --attach   # gắn PDF, web không đọc
 topik job <exam> --wait          # status phải là succeeded
 topik set-audio <exam> <id mp3>  # server tự nghe và đặt mốc audio
 topik formats                    # prompt và schema vào .upload/formats/
+```
+
+Nếu đã dùng `merge-audio` cho audio chia lẻ, sau khi nhập xong phần Nghe (bước 3b) thì đẩy luôn mốc ranh giới track lên để tận dụng dữ liệu chia sẵn (không phụ thuộc STT):
+
+```bash
+topik set-audio-marks <exam> .upload/audio-track-marks.json --wait
 ```
 
 Đọc `.upload/formats/booklet.prompt.md`, `boxes.prompt.md`, `solution.prompt.md` (và `answer_key`, `script` nếu đáp án, lời thoại là file riêng). Đó là đúng hướng dẫn web đưa cho Gemini: làm theo, kể cả chép chữ đúng như in, `<u>…</u>` cho gạch chân, không tự suy đáp án. JSON phải khớp `*.schema.json` cùng thư mục.
