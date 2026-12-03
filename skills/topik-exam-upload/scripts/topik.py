@@ -532,8 +532,9 @@ def cmd_text(a):
 
 # Fields the API translates sentence by sentence (sentenceTranslations keys),
 # with the exam JSON key that holds each field's text.
-GROUP_TRANSLATED = {"instruction": "instruction", "example": "example",
-                    "passage_text": "passageText", "transcript": "transcript"}
+# The instruction ("※ [1~3] …") is not: the same in every exam.
+GROUP_TRANSLATED = {"example": "example", "passage_text": "passageText",
+                    "transcript": "transcript"}
 QUESTION_TRANSLATED = {"prompt": "prompt", "passage_text": "passageText",
                        "given_sentence": "givenSentence",
                        "labeled_items": "labeledItems", "transcript": "transcript"}
@@ -603,7 +604,7 @@ def exam_gaps(exam: dict) -> list[dict]:
             # once, on its first row here.
             if gid not in shown:
                 shown.add(gid)
-                row["group"] = field_texts(g, GROUP_TRANSLATED)
+                row["group"] = field_texts(g, {"instruction": "instruction", **GROUP_TRANSLATED})
                 row["group_keep"] = kept_translations(g)
             row["question"] = field_texts(q, QUESTION_TRANSLATED)
             row["correct_option"] = q.get("correctOption")

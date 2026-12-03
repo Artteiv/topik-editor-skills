@@ -99,7 +99,7 @@ Cùng route `save-group`. Câu 21 thiếu lời giải, bản dịch câu hỏi 
 ```
 
 - `questions` bắt buộc: nhóm chỉ sửa trường của nhóm thì gửi `"questions": []`.
-- Khoá của `sentenceTranslations`: nhóm `instruction`, `example`, `passage_text`, `transcript`; câu `prompt`, `passage_text`, `given_sentence`, `labeled_items`, `transcript`. Lời thoại thêm `"speaker"`.
+- Khoá của `sentenceTranslations`: nhóm `instruction` (không tự dịch lời dẫn), `example`, `passage_text`, `transcript`; câu `prompt`, `passage_text`, `given_sentence`, `labeled_items`, `transcript`. Lời thoại thêm `"speaker"`.
 - `ko` phải nằm trong chữ hiện tại của trường (bỏ mọi thẻ, giải ký tự `&amp;`, khoảng trắng gộp lại). Không có: `400 sentence_translation_text_mismatch` kèm `field`, `index`.
 - `source`: `ai` cho phần bạn viết; `booklet` là sách in, `admin` là người sửa, giữ nguyên khi chép lại.
 
