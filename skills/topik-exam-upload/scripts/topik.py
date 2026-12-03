@@ -618,6 +618,109 @@ def cmd_audio_marks(a):
                                 "reasons")} for u in units])
 
 
+def wait_analysis(media_id: str) -> str | None:
+    deadline = time.time() + 300
+    status = None
+    while time.time() < deadline:
+        an = data(request("GET", f"/v1/admin/media/{media_id}/audio-analysis"))
+        status = an.get("status") if isinstance(an, dict) else None
+        if status in ("done", "failed"):
+            break
+        print(f"audio analysis {status}, waiting 5s", file=sys.stderr)
+        time.sleep(5)
+    return status
+
+
+WHISPER_MODEL = "mlx-community/whisper-large-v3-turbo"
+WHISPER_RATE = 16000
+# Run by topik-ai's venv, which has mlx-whisper: reads 16 kHz mono s16le PCM
+# (passing samples, so mlx-whisper does not look for ffmpeg on PATH).
+WHISPER_CODE = """
+import json, sys
+import mlx_whisper, numpy as np
+pcm = open(sys.argv[1], "rb").read()
+audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
+result = mlx_whisper.transcribe(audio, path_or_hf_repo=sys.argv[2], language="ko",
+    word_timestamps=True, verbose=None,
+    # Long answering pauses would otherwise make Whisper repeat itself.
+    condition_on_previous_text=False)
+json.dump(result["segments"], sys.stdout, ensure_ascii=False)
+"""
+
+
+def find_whisper_python() -> str:
+    env_bin = os.environ.get("TOPIK_WHISPER_PYTHON")
+    if env_bin and Path(env_bin).is_file():
+        return env_bin
+    for origin in (Path.cwd().resolve(), Path(__file__).resolve().parent):
+        for parent in (origin, *origin.parents):
+            candidate = parent / "topik-ai" / ".venv" / "bin" / "python"
+            if candidate.is_file():
+                return str(candidate)
+    sys.exit("python with mlx-whisper not found: set TOPIK_WHISPER_PYTHON "
+             "(Apple Silicon Mac only)")
+
+
+def whisper_payload(segments: list[dict]) -> dict:
+    """mlx-whisper segments as the API takes them (times in seconds)."""
+    return {
+        "provider": "local",
+        "model": WHISPER_MODEL,
+        "words": [{"word": w["word"].strip(), "start": w["start"], "end": w["end"]}
+                  for s in segments for w in s.get("words", [])],
+        "segments": [{"start": s["start"], "end": s["end"], "text": s["text"].strip(),
+                      "avgLogprob": s["avg_logprob"]} for s in segments],
+    }
+
+
+def cmd_transcribe_audio(a):
+    section = listening_section(a.exam)
+    marks = data(request("GET",
+                         f"/v1/admin/exams/{a.exam}/sections/{section}/audio-marks"))
+    media_id = marks.get("mediaId") if isinstance(marks, dict) else None
+    if not media_id:
+        sys.exit("section has no audio yet: run set-audio first")
+    audio = Path(a.audio)
+    if not audio.is_file():
+        sys.exit(f"audio not found: {audio}")
+    status = wait_analysis(media_id)
+    if status != "done":
+        sys.exit(f"audio analysis is {status}: the server needs it before taking the transcription")
+
+    python = find_whisper_python()
+    pcm = Path(a.work) / "listening-16k.pcm"
+    pcm.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([find_ffmpeg(), "-hide_banner", "-loglevel", "error", "-y",
+                    "-i", str(audio), "-f", "s16le", "-ac", "1",
+                    "-ar", str(WHISPER_RATE), str(pcm)], check=True)
+    print(f"transcribing {audio.name} with {WHISPER_MODEL} (a few minutes for a full "
+          "listening section)", file=sys.stderr)
+    started = time.time()
+    heard = subprocess.run([python, "-c", WHISPER_CODE, str(pcm), WHISPER_MODEL],
+                           stdout=subprocess.PIPE, check=True)
+    segments = json.loads(heard.stdout)
+    payload = whisper_payload(segments)
+    (Path(a.work) / "whisper.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    pcm.unlink()
+
+    stored = data(request("PUT", f"/v1/admin/audio-transcriptions/{media_id}", payload))
+    placed = data(request("POST",
+                          f"/v1/admin/exams/{a.exam}/sections/{section}/audio-marks/auto",
+                          {"mediaId": media_id}))
+    units = placed.get("units", []) if isinstance(placed, dict) else []
+    out({
+        "mediaId": media_id,
+        "transcription": stored.get("status") if isinstance(stored, dict) else stored,
+        "seconds": round(time.time() - started),
+        "segments": len(payload["segments"]),
+        "words": len(payload["words"]),
+        "units": len(units),
+        "unplaced": sum(1 for u in units if u.get("startMs") is None),
+        "toCheck": sum(1 for u in units if u.get("status") == "auto" and u.get("reasons")),
+    })
+
+
 def cmd_set_audio_marks(a):
     raw = json.loads(Path(a.marks).read_text(encoding="utf-8-sig"))
     tracks = raw.get("tracks") if isinstance(raw, dict) else raw
@@ -634,14 +737,7 @@ def cmd_set_audio_marks(a):
         sys.exit("no listening units yet: import the listening booklet first")
 
     if a.wait:
-        deadline = time.time() + 300
-        while time.time() < deadline:
-            an = data(request("GET", f"/v1/admin/media/{media_id}/audio-analysis"))
-            status = an.get("status") if isinstance(an, dict) else None
-            if status in ("done", "failed"):
-                break
-            print(f"audio analysis {status}, waiting 5s", file=sys.stderr)
-            time.sleep(5)
+        wait_analysis(media_id)
 
     placed = 0
     skipped = []
@@ -1082,6 +1178,11 @@ def main() -> None:
                           "help": "also send each track's endMs instead of letting the server trim answering pauses"}),
         (["--wait"], {"action": "store_true",
                       "help": "wait for audio analysis before setting marks so the server trims answering pauses"}))
+    add("transcribe-audio", cmd_transcribe_audio,
+        "hear the listening audio with Whisper on this Mac, send it, place marks", E,
+        (["audio"], {"help": "the MP3 uploaded as the section audio"}),
+        (["--work"], {"default": ".upload",
+                      "help": "folder for whisper.json (default .upload)"}))
     add("pages", cmd_pages, "save PDF pages as PNG", (["media"], {}),
         (["--first"], {"type": int}), (["--last"], {"type": int}),
         (["--out"], {"default": "pages"}))

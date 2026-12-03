@@ -18,6 +18,7 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 | Gắn audio Nghe | `PUT /v1/admin/exams/{id}/sections/{sectionId}/audio` `{audioMediaId}` | `set-audio` |
 | Mốc audio | `GET /v1/admin/exams/{id}/sections/{sectionId}/audio-marks` | `audio-marks` |
 | Đẩy mốc audio từ file của `merge-audio` | `PUT /v1/admin/exams/{id}/sections/{sectionId}/audio-marks` `{mediaId, kind, id, startMs, endMs?, status: "manual"}` | `set-audio-marks` |
+| Nghe audio bằng Whisper trên máy (mlx-whisper), gửi kết quả, đặt lại mốc | `PUT /v1/admin/audio-transcriptions/{mediaId}` `{provider, model, words, segments}` rồi `POST …/audio-marks/auto` `{mediaId}` | `transcribe-audio` |
 | Số trang, ảnh trang PDF | `GET /v1/media/{id}/pages`, `GET /v1/media/{id}/pages/{n}` | `pages` |
 | Cả đề | `GET /v1/admin/exams/{id}` | `exam`, `text`, `answers`, `gaps` |
 | Cờ đang mở | `GET /v1/admin/exams/{id}/flags` | `flags` |

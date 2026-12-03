@@ -79,6 +79,12 @@ Nếu đã dùng `merge-audio` cho audio chia lẻ, sau khi nhập xong phần N
 topik set-audio-marks <exam> .upload/audio-track-marks.json --wait
 ```
 
+Server không nghe được audio (`topik call GET /v1/admin/audio-transcriptions/<id mp3>` trả `status` `failed`, ví dụ chưa cấu hình khóa STT) mà máy là Mac Apple Silicon có `topik-ai/.venv` (mlx-whisper), thì sau khi nhập xong phần Nghe cho máy này nghe rồi đặt mốc. Mất vài phút cho một phần Nghe:
+
+```bash
+topik transcribe-audio <exam> .upload/listening.mp3   # đúng file đã upload làm audio phần Nghe
+```
+
 Đọc `.upload/formats/booklet.prompt.md`, `boxes.prompt.md`, `solution.prompt.md` (và `answer_key`, `script` nếu đáp án, lời thoại là file riêng). Đó là đúng hướng dẫn web đưa cho Gemini: làm theo, kể cả chép chữ đúng như in, `<u>…</u>` cho gạch chân, không tự suy đáp án. JSON phải khớp `*.schema.json` cùng thư mục.
 
 ### 3b. Đọc đề theo từng phần
