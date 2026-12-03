@@ -17,6 +17,7 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 | Nối thư mục track lẻ thành 1 MP3 CBR + xuất file mốc track (chạy local, dùng `ffmpeg`) | *(local)* | `merge-audio` |
 | Gắn audio Nghe | `PUT /v1/admin/exams/{id}/sections/{sectionId}/audio` `{audioMediaId}` | `set-audio` |
 | Mốc audio | `GET /v1/admin/exams/{id}/sections/{sectionId}/audio-marks` | `audio-marks` |
+| Bật, tắt cắt đuôi theo mốc cuối (ghi lại mốc của cả phần) | `PUT /v1/admin/exams/{id}/sections/{sectionId}/audio-trim-end` `{audioTrimEnd}` | `audio-trim-end on\|off` |
 | Đẩy mốc audio từ file của `merge-audio` | `PUT /v1/admin/exams/{id}/sections/{sectionId}/audio-marks` `{mediaId, kind, id, startMs, endMs?, status: "manual"}` | `set-audio-marks` |
 | Nghe audio bằng Whisper trên máy (mlx-whisper), gửi kết quả, đặt lại mốc | `PUT /v1/admin/audio-transcriptions/{mediaId}` `{provider, model, words, segments}` rồi `POST …/audio-marks/auto` `{mediaId}` | `transcribe-audio` |
 | Số trang, ảnh trang PDF | `GET /v1/media/{id}/pages`, `GET /v1/media/{id}/pages/{n}` | `pages` |

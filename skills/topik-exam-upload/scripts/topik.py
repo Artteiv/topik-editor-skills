@@ -614,8 +614,17 @@ def cmd_audio_marks(a):
     d = data(request("GET",
                      f"/v1/admin/exams/{a.exam}/sections/{section}/audio-marks"))
     units = d.get("units", d) if isinstance(d, dict) else d
-    out([{k: u.get(k) for k in ("from", "to", "startMs", "endMs", "status",
-                                "reasons")} for u in units])
+    out({"audioTrimEnd": d.get("audioTrimEnd") if isinstance(d, dict) else None,
+         "units": [{k: u.get(k) for k in ("from", "to", "startMs", "endMs",
+                                          "status", "reasons")} for u in units]})
+
+
+def cmd_audio_trim_end(a):
+    section = listening_section(a.exam)
+    d = data(request("PUT",
+                     f"/v1/admin/exams/{a.exam}/sections/{section}/audio-trim-end",
+                     {"audioTrimEnd": a.state == "on"}))
+    out({"section": section, "audioTrimEnd": d.get("audioTrimEnd")})
 
 
 def wait_analysis(media_id: str) -> str | None:
@@ -1171,6 +1180,9 @@ def main() -> None:
     add("set-audio", cmd_set_audio, "attach the listening audio", E,
         (["media"], {}))
     add("audio-marks", cmd_audio_marks, "audio marks of the listening units", E)
+    add("audio-trim-end", cmd_audio_trim_end,
+        "on: each listening unit stops at its end mark; off: it plays to the next unit's start", E,
+        (["state"], {"choices": ["on", "off"]}))
     add("set-audio-marks", cmd_set_audio_marks,
         "push track-boundary audio marks from merge-audio to the exam", E,
         (["marks"], {"help": "JSON file produced by merge-audio"}),

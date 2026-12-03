@@ -85,6 +85,8 @@ Server không nghe được audio (`topik call GET /v1/admin/audio-transcription
 topik transcribe-audio <exam> .upload/listening.mp3   # đúng file đã upload làm audio phần Nghe
 ```
 
+**Cắt đuôi.** Phần Nghe tạo mới mặc định không cắt đuôi: mỗi câu, nhóm phát tới mốc đầu của câu, nhóm kế, nên câu đọc hai lần (TOPIK I) không mất lần sau. Chỉ bật khi người dùng yêu cầu: `topik audio-trim-end <exam> on` (tắt: `off`). Mốc cuối chỉ được giữ lúc server đặt mốc khi đang bật, nên bật **trước** `set-audio-marks` hay `transcribe-audio`. Bật sau thì mốc cuối không tự có lại (lúc tắt, server đã ghi mốc cuối bằng mốc đầu của câu kế): ghi vào báo cáo để admin đặt lại trên màn mốc audio. Tắt cũng làm mất mốc cuối đã có. `topik audio-marks <exam>` cho biết trạng thái ở `audioTrimEnd`.
+
 Đọc `.upload/formats/booklet.prompt.md`, `boxes.prompt.md`, `solution.prompt.md` (và `answer_key`, `script` nếu đáp án, lời thoại là file riêng). Đó là đúng hướng dẫn web đưa cho Gemini: làm theo, kể cả chép chữ đúng như in, `<u>…</u>` cho gạch chân, không tự suy đáp án. JSON phải khớp `*.schema.json` cùng thư mục.
 
 ### 3b. Đọc đề theo từng phần
@@ -195,7 +197,7 @@ Tối đa 10 mục mỗi danh sách, mỗi mục tối đa 500 ký tự.
 ## 9. Duyệt nhóm và kiểm cuối
 
 1. Nhóm nào không còn cờ mở: `topik confirm <exam> <group>`. Lỗi trả về (`errors`) thì sửa rồi duyệt lại.
-2. `topik audio-marks <exam>`: đơn vị nào `startMs` là `null`, hoặc `status` là `auto` mà `reasons` không rỗng, thì ghi vào báo cáo. Bạn không nghe được audio, đừng tự sửa mốc.
+2. `topik audio-marks <exam>`: trong `units`, đơn vị nào `startMs` là `null`, hoặc `status` là `auto` mà `reasons` không rỗng, thì ghi vào báo cáo. Bạn không nghe được audio, đừng tự sửa mốc.
 3. `topik checklist <exam>`: mọi `error` phải hết, trừ những thứ "Được để lại" ở đầu file, mỗi thứ có dòng "Cần người xem". `warning` còn lại thì ghi vào báo cáo.
 
 ## 10. Báo cáo cho người dùng
