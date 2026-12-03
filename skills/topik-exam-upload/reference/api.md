@@ -74,7 +74,8 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 | `read_only_once` | Nhóm chỉ một lần đọc có | Xem trang của nhóm, sửa nếu sai, rồi đóng cờ |
 | `field_conflict` | Lần nhập sau khác nội dung đang có | So với ảnh trang |
 | `missing_underline` | Câu hỏi về phần gạch chân mà chưa có `<u>` | Thêm đúng đoạn sách gạch |
-| `image_missing`, `image_box` | Thiếu ảnh hoặc khung ảnh lệch | Xem trang; khung ảnh sửa bằng `PATCH …/images/{mediaId}` `{box}` |
+| `image_missing` | JSON đề không có khung cho ảnh này (server không tự tìm) | Khoanh khung, kiểm bằng `topik crop`, gửi lại JSON chỉ của nhóm đó kèm `boxes` (ảnh trống thì được điền). Chữ của ảnh còn nằm ở đoạn văn thì bỏ bằng `save-group`. Rồi đóng `kept` nếu cờ chưa tự đóng |
+| `image_box` | Khung ảnh có thể lệch | Xem trang; sửa bằng `PATCH …/images/{mediaId}` `{box}` |
 | `script_mismatch` | Lời thoại không khớp audio hay đề | Xem trang lời thoại |
 | `points_mismatch` | Điểm in khác điểm theo thể thức | Theo thể thức, ghi nhật ký |
 | `incomplete_group`, `unit_rejected`, `structure_changed` | Nhóm thiếu câu, không ghi được, đổi cấu trúc | Đọc `message`; không tự sửa được thì ghi "Cần người xem" |

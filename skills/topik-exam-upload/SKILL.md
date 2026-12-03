@@ -76,7 +76,7 @@ Mỗi phần một file, để mỗi lần chỉ giữ vài chục trang trong �
 
 1. `topik pages <id đề PDF> --first N --last M --out .upload/pages` cho trang của phần. Xem từng trang một lần.
 2. Ghi `.upload/booklet-<phần>.json`: chỉ `groups` của phần (nhóm, câu, phương án, ngữ liệu), kèm `boxes` cho **mọi** ảnh của phần (ngữ liệu là ảnh, phương án là tranh) theo `boxes.prompt.md`: trang, `box_2d` `[y0, x0, y1, x1]` thang 0–1000 của trang, đích của khung. Ảnh có chữ (biểu đồ, áp phích, email) thì chép chữ theo prompt.
-3. Kiểm khung ngay khi ghi: `topik crop <id đề PDF> <trang> y0,x0,y1,x1 --out .upload/crops/<tên>.png`, xem ảnh cắt có đủ hình, không lẹm sang câu khác. Thiếu khung thì server phải gọi Gemini tìm khung: đừng bỏ khung.
+3. Kiểm khung ngay khi ghi: `topik crop <id đề PDF> <trang> y0,x0,y1,x1 --out .upload/crops/<tên>.png`, xem ảnh cắt có đủ hình, không lẹm sang câu khác. Ảnh không có khung thì server không tự tìm, chỉ gắn cờ `image_missing`: đừng bỏ khung.
 4. `topik import <exam> --booklet <id đề PDF> --json booklet:.upload/booklet-<phần>.json` rồi `topik job <exam> --wait`.
    - `400 invalid_json`: `errors` chỉ đường dẫn từng chỗ sai. Sửa đúng chỗ đó, gửi lại. Chưa ghi gì nên gửi lại an toàn.
    - Job `succeeded`: ghi `summary` vào nhật ký. Phần đã gửi thành công thì không gửi lại cả phần (sinh `field_conflict` ở mọi trường đã sửa): sửa bằng `save-group`.
@@ -190,7 +190,7 @@ Viết tiếng Việt, ngắn, theo thứ tự:
 |---|---|
 | "Để chắc ăn, đọc lại cả đề so với trang" | Tốn token, đọc lại lặp đúng lỗi cũ. Chỉ xem trang mà `checks` hay cờ chỉ tới. |
 | "Đọc cả đề một lượt rồi ghi một file" | Ghi theo phần (bước 3b), mỗi phần gửi xong mới sang phần sau. |
-| "Ảnh khó khoanh, bỏ `boxes` cho server tự tìm" | Server phải gọi Gemini. Khoanh và kiểm bằng `topik crop`. |
+| "Ảnh khó khoanh, bỏ `boxes` cho server tự tìm" | Server không tìm, chỉ gắn cờ `image_missing`. Khoanh và kiểm bằng `topik crop`. |
 | "Gửi PDF cho web đọc cho nhanh" | Tốn Gemini API. Chỉ khi người dùng cho phép rõ. |
 | "Cờ này chắc ổn, đóng hết cho xong" | Mỗi cờ một căn cứ, ghi nhật ký. |
 | "Đáp án sách có vẻ sai, sửa luôn" | Ghi vào "Cần người xem", không tự sửa. |
