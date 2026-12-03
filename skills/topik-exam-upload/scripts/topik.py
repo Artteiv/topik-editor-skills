@@ -22,6 +22,7 @@ from __future__ import annotations  # str | None on the Python 3.9 of macOS
 
 import argparse
 import datetime as dt
+import glob
 import html
 import json
 import os
@@ -374,6 +375,18 @@ def cmd_formats(a):
     out(rows)
 
 
+MAX_IMPORT_FILES = 10  # the API's StartImportDto.files
+
+
+def read_json(path: str):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except OSError as e:
+        sys.exit(f"{path}: {e.strerror}")
+    except json.JSONDecodeError as e:
+        sys.exit(f"{path}: not JSON, line {e.lineno} column {e.colno}: {e.msg}")
+
+
 def cmd_import(a):
     jsons = [j.partition(":")[::2] for j in a.json or []]
     for role, path in jsons:
@@ -388,6 +401,9 @@ def cmd_import(a):
         sys.exit("--attach goes alone: only --booklet <id>, no JSON or other PDF")
     if json_booklet and not a.booklet:
         sys.exit("a booklet JSON needs --booklet <attached booklet PDF id>")
+    if a.booklet and not a.attach and not json_booklet and jsons and not a.model_read:
+        sys.exit("--booklet goes with --attach or with --json booklet:FILE; "
+                 "a solution, answer key or script JSON needs no --booklet")
     # A PDF without the JSON of what it says is read by the web with Gemini.
     model_read = any(pdfs) or (a.booklet and not a.attach and not json_booklet)
     if model_read and not a.model_read:
@@ -406,11 +422,13 @@ def cmd_import(a):
         if role == "booklet" and a.attach:
             entry["read"] = False
         files.append(entry)
+    if len(files) + len(jsons) > MAX_IMPORT_FILES:
+        sys.exit(f"at most {MAX_IMPORT_FILES} files per import: send the rest "
+                 "after `topik job <exam> --wait`")
+    results = [read_json(path) for _, path in jsons]
     versions = {f["kind"]: f["version"] for f in import_formats()} if jsons else {}
-    for role, path in jsons:
-        entry = {"role": role,
-                 "result": json.loads(Path(path).read_text(encoding="utf-8-sig")),
-                 "formatVersion": versions[role]}
+    for (role, path), result in zip(jsons, results):
+        entry = {"role": role, "result": result, "formatVersion": versions[role]}
         if role == "booklet":
             entry["mediaId"] = a.booklet
         files.append(entry)
@@ -539,48 +557,85 @@ def kept_translations(owner: dict) -> dict:
     return {f: units for f, units in kept.items() if units}
 
 
+def field_texts(owner: dict, fields: dict[str, str]) -> dict:
+    """The text of each field, by its sentenceTranslations key, unescaped
+    (the server matches `ko` against the text with entities decoded)."""
+    texts = {}
+    for f, key in fields.items():
+        value = owner.get(key)
+        if value:
+            texts[f] = ([html.unescape(v) for v in value] if isinstance(value, list)
+                        else html.unescape(value))
+    picture = picture_text(owner.get("imageMedia"))
+    if picture:
+        texts["picture_text"] = html.unescape(picture)  # context, not translated
+    return texts
+
+
 def exam_gaps(exam: dict) -> list[dict]:
-    rows, groups = [], set()
+    rows, checked, shown = [], set(), set()
     for section in exam["sections"]:
         for item in sorted(section["items"], key=lambda i: i["order"]):
             q = item.get("question")
             if not q or q.get("type") not in CHOICE_TYPES:
                 continue
             g = q.get("group") or {}
+            gid = q.get("groupId")
             missing = []
-            if q.get("groupId") not in groups:
-                groups.add(q.get("groupId"))
+            if gid not in checked:
+                checked.add(gid)
                 missing += [f"group.{f}" for f in untranslated(g, GROUP_TRANSLATED)]
             if not (q.get("explanation") or "").strip():
                 missing.append("explanation")
             missing += untranslated(q, QUESTION_TRANSLATED)
-            if any(o.get("text") and not o.get("translation")
-                   for o in q.get("options") or []):
+            # Options of order and insert are marks ((가)-(나), ㉠): nothing to translate.
+            if q.get("type") == "mcq" and any(
+                    o.get("text") and not o.get("translation")
+                    for o in q.get("options") or []):
                 missing.append("options")
             if not missing:
                 continue
             row = {"area": AREA[section["skill"]],
                    "number": q.get("sourceNumber") or slot_number(exam, section, item),
-                   "question_id": q["id"], "group_id": q.get("groupId"),
-                   "missing": missing,
-                   # Everything needed to write: no other command to run.
-                   "text": html.unescape(question_text(q)),
-                   "transcript": html.unescape(q.get("transcript") or g.get("transcript") or "") or None,
-                   "correct_option": q.get("correctOption"),
-                   "keep": kept_translations(q),
-                   # Sent back whole: save-group replaces the four options.
-                   # Unescaped: the server escapes the text it is sent.
-                   "options": [{"position": o["position"],
-                                "text": html.unescape(o["text"]) if o.get("text") else None,
-                                "mediaId": o.get("mediaId"),
-                                "translation": o.get("translation"),
-                                "translationSource": o.get("translationSource")}
-                               for o in sorted(q.get("options") or [],
-                                               key=lambda o: o["position"])]}
-            if any(m.startswith("group.") for m in missing):
+                   "question_id": q["id"], "group_id": gid,
+                   "missing": missing}
+            # Everything needed to write, nothing to fetch. The group's text
+            # once, on its first row here.
+            if gid not in shown:
+                shown.add(gid)
+                row["group"] = field_texts(g, GROUP_TRANSLATED)
                 row["group_keep"] = kept_translations(g)
+            row["question"] = field_texts(q, QUESTION_TRANSLATED)
+            row["correct_option"] = q.get("correctOption")
+            row["keep"] = kept_translations(q)
+            # Sent back whole: save-group replaces the four options.
+            # Unescaped: the server escapes the text it is sent.
+            row["options"] = [{"position": o["position"],
+                               "text": html.unescape(o["text"]) if o.get("text") else None,
+                               "mediaId": o.get("mediaId"),
+                               "translation": o.get("translation"),
+                               "translationSource": o.get("translationSource")}
+                              for o in sorted(q.get("options") or [],
+                                              key=lambda o: o["position"])]
             rows.append(row)
     return rows
+
+
+def cmd_solution_check(a):
+    """Exam questions no solution JSON of the folder covers: a question cut
+    between two parts and left out of both shows here, the job report
+    does not (it sees one send)."""
+    # Patterns expanded here: PowerShell does not expand * for a program.
+    files = sorted({f for pattern in a.files for f in glob.glob(pattern)})
+    if not files:
+        sys.exit(f"no file matches {' '.join(a.files)}")
+    sent = {(q["area"], q["number"])
+            for path in files for q in (read_json(path).get("questions") or [])}
+    missing = {}
+    for r in exam_questions(load_exam(a.exam)):
+        if (r["area"], r["number"]) not in sent:
+            missing.setdefault(r["area"], []).append(r["number"])
+    out({"files": len(files), "questions": len(sent), "missing": missing})
 
 
 def cmd_gaps(a):
@@ -678,25 +733,39 @@ def cmd_crop_flags(a):
 
 
 def crop(media: str, page_no: int, box: list[int], target: str) -> dict:
-    if not shutil.which("sips"):
-        sys.exit("topik crop needs the macOS sips command; look at the whole page instead (topik pages)")
+    tool = "sips" if shutil.which("sips") else (
+        "powershell" if shutil.which("powershell") else None)
+    if not tool:
+        sys.exit("topik crop needs sips (macOS) or powershell (Windows); look at the whole page instead (topik pages)")
     y0, x0, y1, x1 = box
     folder = Path(target).resolve().parent
     folder.mkdir(parents=True, exist_ok=True)
     page = folder / f".page-{media[:8]}-{page_no:02d}.png"
     if not page.exists():
         page.write_bytes(request("GET", f"/v1/media/{media}/pages/{page_no}", want_bytes=True))
-    size = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", str(page)],
-                          check=True, capture_output=True, text=True).stdout
-    width = int(re.search(r"pixelWidth: (\d+)", size).group(1))
-    height = int(re.search(r"pixelHeight: (\d+)", size).group(1))
+    # PNG header: width and height are the 4-byte numbers at 16 and 20.
+    head = page.read_bytes()[:24]
+    width, height = int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
     top = max(0, y0 - CROP_PAD) * height // 1000
     bottom = min(1000, y1 + CROP_PAD) * height // 1000
     left = max(0, x0 - CROP_PAD) * width // 1000
     right = min(1000, x1 + CROP_PAD) * width // 1000
-    subprocess.run(["sips", "-c", str(bottom - top), str(right - left),
-                    "--cropOffset", str(top), str(left), str(page), "--out", target],
-                   check=True, capture_output=True)
+    if tool == "sips":
+        subprocess.run(["sips", "-c", str(bottom - top), str(right - left),
+                        "--cropOffset", str(top), str(left), str(page), "--out", target],
+                       check=True, capture_output=True)
+    else:
+        # Windows: System.Drawing ships with Windows PowerShell. -Command
+        # takes one script, so the values go in it, paths single-quoted.
+        quote = lambda path: "'" + str(Path(path).resolve()).replace("'", "''") + "'"
+        script = ("Add-Type -AssemblyName System.Drawing; "
+                  f"$i = [System.Drawing.Image]::FromFile({quote(page)}); "
+                  f"$r = New-Object System.Drawing.Rectangle {left}, {top}, {right - left}, {bottom - top}; "
+                  "$c = $i.Clone($r, $i.PixelFormat); "
+                  f"$c.Save({quote(target)}, [System.Drawing.Imaging.ImageFormat]::Png); "
+                  "$c.Dispose(); $i.Dispose()")
+        subprocess.run(["powershell", "-NoProfile", "-Command", script],
+                       check=True, capture_output=True)
     return {"saved": target, "pixels": [right - left, bottom - top]}
 
 
@@ -722,7 +791,7 @@ def cmd_resolve(a):
 
 
 def cmd_save_group(a):
-    body = json.loads(Path(a.body).read_text(encoding="utf-8-sig"))
+    body = read_json(a.body)
     out(data(request("PUT", f"/v1/admin/exams/{a.exam}/groups/{a.group}", body)))
 
 
@@ -809,6 +878,10 @@ def main() -> None:
     add("text", cmd_text, "questions as text blocks (exam id or saved JSON)", E,
         (["--area"], {"choices": list(SKILL)}),
         (["--numbers"], {"help": "e.g. 37 or 1-20"}))
+    add("solution-check", cmd_solution_check,
+        "exam questions none of the solution JSON files covers", E,
+        (["files"], {"nargs": "*", "default": [".upload/solution-*.json"],
+                     "help": "file names or patterns (default .upload/solution-*.json)"}))
     add("gaps", cmd_gaps, "questions missing an explanation or a translation", E,
         (["--out"], {"default": ".upload/gaps.json"}))
     add("checks", cmd_checks, "pictures, underlines and OCR flags to check on the page", E)

@@ -11,7 +11,7 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 | Tạo đề | `POST /v1/admin/exams` `{title, type}` | `create-exam` |
 | Tải file (pdf ≤ 50 MB, mp3 ≤ 200 MB, ảnh ≤ 5 MB) | `POST /v1/media/uploads` `{fileName, size}` → `PUT` file lên `url` (không gửi token) → `POST /v1/media/uploads/{uploadId}/complete` `{fileName}` | `upload` |
 | Định dạng JSON (prompt, schema, version) | `GET /v1/admin/imports/formats` | `formats` |
-| Gắn PDF đề, gửi JSON | `POST /v1/admin/exams/{id}/imports` `{files: [{role, mediaId, read: false}]}` hoặc `{files: [{role, result, formatVersion, mediaId?}]}` | `import` |
+| Gắn PDF đề, gửi JSON (tối đa 10 file) | `POST /v1/admin/exams/{id}/imports` `{files: [{role, mediaId, read: false}]}` hoặc `{files: [{role, result, formatVersion, mediaId?}]}` | `import` |
 | Trạng thái lần nhập | `GET /v1/admin/exams/{id}/imports/latest` | `job` |
 | Gắn audio Nghe | `PUT /v1/admin/exams/{id}/sections/{sectionId}/audio` `{audioMediaId}` | `set-audio` |
 | Mốc audio | `GET /v1/admin/exams/{id}/sections/{sectionId}/audio-marks` | `audio-marks` |
@@ -100,15 +100,14 @@ Cùng route `save-group`. Câu 21 thiếu lời giải, bản dịch câu hỏi 
 
 - `questions` bắt buộc: nhóm chỉ sửa trường của nhóm thì gửi `"questions": []`.
 - Khoá của `sentenceTranslations`: nhóm `instruction`, `example`, `passage_text`, `transcript`; câu `prompt`, `passage_text`, `given_sentence`, `labeled_items`, `transcript`. Lời thoại thêm `"speaker"`.
-- `ko` phải nằm trong chữ hiện tại của trường (bỏ thẻ, khoảng trắng gộp lại). Không có: `400 sentence_translation_text_mismatch` kèm `field`, `index`.
+- `ko` phải nằm trong chữ hiện tại của trường (bỏ mọi thẻ, giải ký tự `&amp;`, khoảng trắng gộp lại). Không có: `400 sentence_translation_text_mismatch` kèm `field`, `index`.
 - `source`: `ai` cho phần bạn viết; `booklet` là sách in, `admin` là người sửa, giữ nguyên khi chép lại.
 
 ## Mã cờ hay gặp
 
 | Mã | Nghĩa | Cách xem |
 |---|---|---|
-| `run_mismatch`, `read_only_once` | Chỉ có khi web đọc bằng Gemini (hai lần đọc khác nhau, nhóm chỉ một lần đọc có) | So với ảnh trang |
-| `read_only_once` | Nhóm chỉ một lần đọc có | Xem trang của nhóm, sửa nếu sai, rồi đóng cờ |
+| `run_mismatch`, `read_only_once` | Chỉ có khi web đọc bằng Gemini (hai lần đọc khác nhau, nhóm chỉ một lần đọc có) | Xem trang của nhóm, sửa nếu sai, rồi đóng cờ |
 | `field_conflict` | Lần nhập sau khác nội dung đang có | So với ảnh trang |
 | `missing_underline` | Câu hỏi về phần gạch chân mà chưa có `<u>` | Thêm đúng đoạn sách gạch |
 | `image_missing` | JSON đề không có khung cho ảnh này (server không tự tìm) | Khoanh khung, kiểm bằng `topik crop`, gửi lại JSON chỉ của nhóm đó kèm `boxes` (ảnh trống thì được điền). Chữ của ảnh còn nằm ở đoạn văn thì bỏ bằng `save-group`. Rồi đóng `kept` nếu cờ chưa tự đóng |

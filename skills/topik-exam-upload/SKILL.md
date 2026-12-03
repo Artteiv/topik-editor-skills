@@ -83,7 +83,7 @@ Mỗi phần một file, để mỗi lần chỉ giữ vài chục trang trong �
 
 ### 3c. Đọc cuốn giải
 
-Cuốn giải (đáp án, lời thoại, lời giải, bản dịch, bảng từ, bài mẫu Viết) đọc theo `solution.prompt.md`, từng cụm khoảng 4–6 trang: `topik pages <id file đáp án> --first N --last M --out .upload/pages`, ghi `.upload/solution-<trang đầu>-<trang cuối>.json`. Câu kéo sang trang sau thì đọc thêm trang đó cho đủ câu, câu bắt đầu ở trang sau thì để cụm sau. Mỗi câu chỉ nằm trong một cụm: cùng một câu ở hai cụm thì server không gộp mà gắn cờ `field_conflict`. Gửi nhiều cụm trong một lệnh được:
+Cuốn giải (đáp án, lời thoại, lời giải, bản dịch, bảng từ, bài mẫu Viết) đọc theo `solution.prompt.md`, từng cụm khoảng 4–6 trang: `topik pages <id file đáp án> --first N --last M --out .upload/pages`, ghi `.upload/solution-<trang đầu>-<trang cuối>.json`. Câu kéo sang trang sau thì đọc thêm trang đó cho đủ câu, câu bắt đầu ở trang sau thì để cụm sau. Mỗi câu nên nằm trọn trong một cụm. Các cụm gửi trong **cùng một lệnh** được gộp như các cụm của PDF (câu ở hai cụm giữ bản dài hơn); gửi ở hai lệnh khác nhau thì cùng một câu thành cờ `field_conflict`. Một lệnh tối đa 10 file: cuốn giải dài thì gửi 10 cụm, `job --wait`, rồi gửi tiếp.
 
 ```bash
 topik import <exam> --json solution:.upload/solution-01-06.json --json solution:.upload/solution-07-12.json
@@ -92,7 +92,7 @@ topik job <exam> --wait
 
 Đáp án hay lời thoại là file riêng (không phải cuốn giải) thì ghi theo `answer_key.prompt.md`, `script.prompt.md` và gửi `--json answer_key:<file>`, `--json script:<file>`.
 
-Job xong có `report` của lần đọc cuốn giải (số đáp án, lời thoại, lời giải, bản dịch, câu thiếu `missing`): ghi vào nhật ký. `missing` liệt kê câu không có trong các cụm đã gửi; câu sách thật sự không in thì để vậy.
+Job xong có `report` của từng cụm (số đáp án, lời thoại, lời giải, bản dịch, `missing` là câu thiếu **bên trong** cụm): ghi vào nhật ký. Gửi hết các cụm thì chạy `topik solution-check <exam>`: liệt kê câu của đề không cụm nào có, kể cả câu rơi giữa hai cụm. Câu đó đọc lại đúng trang, gửi một cụm chỉ chứa nó; sách thật sự không in thì ghi nhật ký.
 
 ### 3d. Sau khi gửi
 
@@ -141,20 +141,20 @@ Chỗ sai chữ khác chỉ sửa khi gặp lúc đang xem trang vì một lý d
 
 ## 7. Nội dung còn thiếu: lời giải, bản dịch
 
-`topik gaps <exam>` liệt kê câu trắc nghiệm còn thiếu (`missing`): `explanation` (lời giải), bản dịch theo câu của một trường (`prompt`, `passage_text`…; trường của nhóm ghi `group.<trường>`, chỉ ở câu đầu nhóm; trường có câu dịch đã cũ cũng tính là thiếu), `options` (phương án chữ chưa dịch). Mỗi dòng kèm sẵn mọi thứ cần để viết: `text` (câu như trên trang), `transcript`, `correct_option`, `keep` và `group_keep` (bản dịch còn đúng phải gửi lại), `options` (bốn phương án hiện tại). Lệnh in danh sách ngắn, chi tiết ghi ở `.upload/gaps.json`: đọc file đó theo từng nhóm. Bài mẫu Viết, chữ trong ảnh không chép được (sách không in, không phải bạn bỏ sót) thì tự xem.
+`topik gaps <exam>` liệt kê câu trắc nghiệm còn thiếu (`missing`): `explanation` (lời giải), bản dịch theo câu của một trường (`prompt`, `passage_text`…; trường của nhóm ghi `group.<trường>`, chỉ ở câu đầu nhóm; trường có câu dịch đã cũ cũng tính là thiếu), `options` (phương án chữ chưa dịch). Mỗi dòng kèm sẵn mọi thứ cần để viết: `question` (chữ từng trường của câu, theo đúng khoá của `sentenceTranslations`), `group` (chữ từng trường của nhóm, chỉ ở dòng đầu của nhóm), `picture_text` trong đó là chữ trong ảnh (để hiểu câu, không dịch), `correct_option`, `keep` và `group_keep` (bản dịch còn đúng phải gửi lại), `options` (bốn phương án hiện tại). Phương án của câu `order`, `insert` là ký hiệu, không dịch. Lệnh in danh sách ngắn, chi tiết ghi ở `.upload/gaps.json`: đọc file đó theo từng nhóm. Bài mẫu Viết, chữ trong ảnh không chép được (sách không in, không phải bạn bỏ sót) thì tự xem.
 
 **Được tự viết không.** Yêu cầu của người dùng nói rõ bạn được tự viết lời giải, bản dịch thì viết theo dưới đây. Câu chung như "tự quyết", "làm tới khi xong" không tính là cho phép. Yêu cầu không nói gì thì **đừng hỏi giữa chừng** (hỏi là dừng việc): không tự viết, ghi số câu và trường còn thiếu vào "Cần người xem", làm tiếp, rồi hỏi trong báo cáo: bạn tự viết hay họ chuẩn bị tài liệu.
 
 **Cách viết**, mỗi nhóm một lần `save-group`, chỉ gửi câu có trong `gaps`:
 
-1. Nguồn là dòng của câu đó trong `gaps`, không cần lệnh nào khác. Không mở lại ảnh trang. Không bịa ngoài đề, đáp án, lời thoại. Đáp án có vẻ sai thì không viết câu đó, ghi "Cần người xem".
+1. Nguồn là dòng của câu đó trong `gaps`, không cần lệnh nào khác. Chỉ mở ảnh trang (`topik pages`) khi đáp án nằm ở tranh, ảnh mà chữ không đủ để giải thích, ví dụ câu chọn tranh phần Nghe. Không bịa ngoài đề, đáp án, lời thoại. Đáp án có vẻ sai thì không viết câu đó, ghi "Cần người xem".
 2. `explanation`: tiếng Việt, chữ thường (không markdown), đúng ba dòng tiêu đề của khung admin, mỗi bước 1–3 câu:
    ```text
    1. Dạng câu: …
    2. Phân tích câu: … (ý chính, câu hay từ quyết định đáp án)
    3. Đáp án và cụm đáng học: ② vì …; các phương án khác sai vì …. Cụm đáng học: 쌀이 떨어지다 (hết gạo), …
    ```
-3. `sentenceTranslations`: object theo trường, mỗi trường một mảng câu `{"ko", "vi", "source": "ai"}`. `ko` chép đúng một câu của trường hiện tại, bỏ thẻ `<u>`: server từ chối câu không có trong trường (`400 sentence_translation_text_mismatch` kèm `field`, `index`; sửa `ko` cho khớp rồi gửi lại). Lời thoại (`transcript`) thêm `"speaker"` như in (`남자`, `여자`), `ko` không gồm nhãn người nói. Server **thay cả object**: bắt đầu từ `keep` của câu (`group_keep` của nhóm), thêm hay viết lại trường còn thiếu. `keep` đã bỏ câu dịch cũ: chép lại câu cũ là bị `400`.
+3. `sentenceTranslations`: object theo trường, mỗi trường một mảng câu `{"ko", "vi", "source": "ai"}`. `ko` chép đúng một câu của trường đó trong `question` hay `group`, bỏ mọi thẻ (`<u>`, `<b>`): server từ chối câu không có trong trường (`400 sentence_translation_text_mismatch` kèm `field`, `index`; sửa `ko` cho khớp rồi gửi lại). Lời thoại (`transcript`) thêm `"speaker"` như in (`남자`, `여자`), `ko` không gồm nhãn người nói. Server **thay cả object**: bắt đầu từ `keep` của câu (`group_keep` của nhóm). Trường còn thiếu thì thêm; trường đã có một phần thì giữ các câu trong `keep`, chỉ thêm câu chưa có, xếp theo thứ tự câu trong trường. `keep` đã bỏ câu dịch cũ: chép lại câu cũ là bị `400`.
 4. `options`: gửi lại đủ 4 phương án từ `options` của `gaps` (đừng lấy `text` từ chỗ khác: `gaps` đã giải ký tự `&amp;`, server tự mã hoá lại). Phương án thiếu thì điền `translation` và `"translationSource": "ai"`; phương án đã có bản dịch thì giữ nguyên. Phương án ảnh không dịch.
 5. Nhóm chỉ thiếu bản dịch của trường nhóm vẫn gửi `"questions": []` (bắt buộc).
 6. Không viết `glossary` (bảng từ chỉ lấy từ sách) và `translation` (bản dịch cả đoạn). Không gắn nhãn gì thêm ngoài `source`.
@@ -200,7 +200,7 @@ Viết tiếng Việt, ngắn, theo thứ tự:
 - Không đổi đáp án mà bảng đáp án in không nói vậy.
 - Không chép nội dung đề vào log hay báo cáo (có bản quyền). Ghi số câu, id. JSON đề chỉ để trong `.upload/` của thư mục đề.
 - Không gửi PDF cho web đọc khi người dùng chưa cho phép (xem đầu file).
-- Không xoá bảng từ (`glossary`), bản dịch theo câu (`sentenceTranslations`), bản dịch phương án (`options[].translation`), bản dịch (`translation`): không gửi các trường này rỗng hay `null` trong `save-group`. Gửi `options` hay `sentenceTranslations` là thay cả mảng, cả object: chép lại phần đã có. Nghi là máy tự sinh, sách không in thì để nguyên, ghi "Cần người xem".
+- Không xoá bảng từ (`glossary`), bản dịch theo câu (`sentenceTranslations`), bản dịch phương án (`options[].translation`), bản dịch (`translation`): không gửi các trường này rỗng hay `null` trong `save-group`. Gửi `options` là thay cả 4 phương án: giữ nguyên `translation`, `translationSource` đang có. Sửa chữ (đoạn văn, câu hỏi, lời thoại) thì **không gửi** `sentenceTranslations`: server tự đánh dấu câu dịch cũ, `topik gaps` báo lại để viết ở bước 7; chép lại bản dịch cũ từ `topik exam` là bị `400`. Nghi là máy tự sinh, sách không in thì để nguyên, ghi "Cần người xem".
 
 ## Dấu hiệu đang làm sai
 
