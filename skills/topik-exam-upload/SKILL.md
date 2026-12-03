@@ -9,7 +9,7 @@ description: Use when asked to upload, import or put a TOPIK practice exam (đ�
 
 **Mỗi trang đọc một lần.** Gửi xong thì chỉ mở trang mà một cờ hay một lệnh kiểm chỉ tới, không đọc lại cả đề để soát: việc đó tốn token mà không bắt thêm lỗi, vì đọc lại thường lặp đúng lỗi cũ. Máy (OCR, checklist) chỉ ra chỗ sai, bạn sửa đúng chỗ đó.
 
-**Không gửi PDF cho web đọc** (`import --booklet <id>` không kèm `--attach`, `import --solution <id>`): web đọc bằng Gemini API, tốn tiền. Chỉ làm vậy khi yêu cầu của người dùng cho phép rõ, ghi vào nhật ký. **Xuất bản do người làm**: token API bị từ chối xuất bản, ẩn, xoá đề (`403 api_token_not_allowed`), đừng thử.
+**Không gửi PDF cho web đọc** (`import --booklet <id>` không kèm `--attach`, `import --solution <id>`): web đọc bằng Gemini API, tốn tiền. Script từ chối, trừ khi thêm `--model-read`: chỉ thêm khi yêu cầu của người dùng cho phép rõ, ghi vào nhật ký. **Xuất bản do người làm**: token API bị từ chối xuất bản, ẩn, xoá đề (`403 api_token_not_allowed`), đừng thử.
 
 **Xong khi** và chỉ khi (hoặc khi bước 3 bảo dừng hẳn): `topik flags` không còn cờ mở, mọi nhóm đã duyệt, `topik checklist` hết `error`, trừ những thứ được để lại dưới đây.
 
@@ -83,7 +83,7 @@ Mỗi phần một file, để mỗi lần chỉ giữ vài chục trang trong �
 
 ### 3c. Đọc cuốn giải
 
-Cuốn giải (đáp án, lời thoại, lời giải, bản dịch, bảng từ, bài mẫu Viết) đọc theo `solution.prompt.md`, từng cụm khoảng 4–6 trang: `topik pages <id file đáp án> --first N --last M --out .upload/pages`, ghi `.upload/solution-<trang đầu>-<trang cuối>.json`. Câu kéo sang trang sau thì đọc thêm trang đó cho đủ câu, câu bắt đầu ở trang sau thì để cụm sau. Gửi nhiều cụm trong một lệnh được:
+Cuốn giải (đáp án, lời thoại, lời giải, bản dịch, bảng từ, bài mẫu Viết) đọc theo `solution.prompt.md`, từng cụm khoảng 4–6 trang: `topik pages <id file đáp án> --first N --last M --out .upload/pages`, ghi `.upload/solution-<trang đầu>-<trang cuối>.json`. Câu kéo sang trang sau thì đọc thêm trang đó cho đủ câu, câu bắt đầu ở trang sau thì để cụm sau. Mỗi câu chỉ nằm trong một cụm: cùng một câu ở hai cụm thì server không gộp mà gắn cờ `field_conflict`. Gửi nhiều cụm trong một lệnh được:
 
 ```bash
 topik import <exam> --json solution:.upload/solution-01-06.json --json solution:.upload/solution-07-12.json
@@ -141,22 +141,23 @@ Chỗ sai chữ khác chỉ sửa khi gặp lúc đang xem trang vì một lý d
 
 ## 7. Nội dung còn thiếu: lời giải, bản dịch
 
-`topik gaps <exam>` liệt kê câu trắc nghiệm còn thiếu: `explanation` (lời giải), bản dịch theo câu của một trường (`prompt`, `passage_text`…; trường của nhóm ghi `group.<trường>`, chỉ ở câu đầu nhóm), `options` (phương án chữ chưa dịch). Bài mẫu Viết, chữ trong ảnh không chép được (sách không in, không phải bạn bỏ sót) thì tự xem.
+`topik gaps <exam>` liệt kê câu trắc nghiệm còn thiếu (`missing`): `explanation` (lời giải), bản dịch theo câu của một trường (`prompt`, `passage_text`…; trường của nhóm ghi `group.<trường>`, chỉ ở câu đầu nhóm; trường có câu dịch đã cũ cũng tính là thiếu), `options` (phương án chữ chưa dịch). Mỗi dòng kèm sẵn mọi thứ cần để viết: `text` (câu như trên trang), `transcript`, `correct_option`, `keep` và `group_keep` (bản dịch còn đúng phải gửi lại), `options` (bốn phương án hiện tại). Lệnh in danh sách ngắn, chi tiết ghi ở `.upload/gaps.json`: đọc file đó theo từng nhóm. Bài mẫu Viết, chữ trong ảnh không chép được (sách không in, không phải bạn bỏ sót) thì tự xem.
 
 **Được tự viết không.** Yêu cầu của người dùng nói rõ bạn được tự viết lời giải, bản dịch thì viết theo dưới đây. Câu chung như "tự quyết", "làm tới khi xong" không tính là cho phép. Yêu cầu không nói gì thì **đừng hỏi giữa chừng** (hỏi là dừng việc): không tự viết, ghi số câu và trường còn thiếu vào "Cần người xem", làm tiếp, rồi hỏi trong báo cáo: bạn tự viết hay họ chuẩn bị tài liệu.
 
 **Cách viết**, mỗi nhóm một lần `save-group`, chỉ gửi câu có trong `gaps`:
 
-1. Nguồn là dữ liệu đã nhập: `topik text <exam> --numbers <câu>`, `topik answers <exam>`, lời thoại. Không mở lại ảnh trang. Không bịa ngoài đề, đáp án, lời thoại. Đáp án có vẻ sai thì không viết câu đó, ghi "Cần người xem".
+1. Nguồn là dòng của câu đó trong `gaps`, không cần lệnh nào khác. Không mở lại ảnh trang. Không bịa ngoài đề, đáp án, lời thoại. Đáp án có vẻ sai thì không viết câu đó, ghi "Cần người xem".
 2. `explanation`: tiếng Việt, chữ thường (không markdown), đúng ba dòng tiêu đề của khung admin, mỗi bước 1–3 câu:
    ```text
    1. Dạng câu: …
    2. Phân tích câu: … (ý chính, câu hay từ quyết định đáp án)
    3. Đáp án và cụm đáng học: ② vì …; các phương án khác sai vì …. Cụm đáng học: 쌀이 떨어지다 (hết gạo), …
    ```
-3. `sentenceTranslations`: object theo trường, mỗi trường một mảng câu `{"ko", "vi", "source": "ai"}`. `ko` chép đúng một câu của trường hiện tại, bỏ thẻ `<u>`: server từ chối câu không có trong trường (`400 sentence_translation_text_mismatch` kèm `field`, `index`; sửa `ko` cho khớp rồi gửi lại). Lời thoại (`transcript`) thêm `"speaker"` như in (`남자`, `여자`), `ko` không gồm nhãn người nói. Server **thay cả object**: nhóm hay câu đã có bản dịch trường khác thì chép nguyên các trường đó (lấy từ `topik exam`) vào object gửi đi.
-4. `options`: gửi đủ 4 phương án, `text`, `mediaId` như hiện tại. Phương án thiếu thì thêm `translation` và `"translationSource": "ai"`; phương án đã có bản dịch thì gửi lại nguyên `translation`, `translationSource`. Phương án ảnh không dịch.
-5. Không viết `glossary` (bảng từ chỉ lấy từ sách) và `translation` (bản dịch cả đoạn). Không gắn nhãn gì thêm ngoài `source`.
+3. `sentenceTranslations`: object theo trường, mỗi trường một mảng câu `{"ko", "vi", "source": "ai"}`. `ko` chép đúng một câu của trường hiện tại, bỏ thẻ `<u>`: server từ chối câu không có trong trường (`400 sentence_translation_text_mismatch` kèm `field`, `index`; sửa `ko` cho khớp rồi gửi lại). Lời thoại (`transcript`) thêm `"speaker"` như in (`남자`, `여자`), `ko` không gồm nhãn người nói. Server **thay cả object**: bắt đầu từ `keep` của câu (`group_keep` của nhóm), thêm hay viết lại trường còn thiếu. `keep` đã bỏ câu dịch cũ: chép lại câu cũ là bị `400`.
+4. `options`: gửi lại đủ 4 phương án từ `options` của `gaps` (đừng lấy `text` từ chỗ khác: `gaps` đã giải ký tự `&amp;`, server tự mã hoá lại). Phương án thiếu thì điền `translation` và `"translationSource": "ai"`; phương án đã có bản dịch thì giữ nguyên. Phương án ảnh không dịch.
+5. Nhóm chỉ thiếu bản dịch của trường nhóm vẫn gửi `"questions": []` (bắt buộc).
+6. Không viết `glossary` (bảng từ chỉ lấy từ sách) và `translation` (bản dịch cả đoạn). Không gắn nhãn gì thêm ngoài `source`.
 
 Ví dụ body ở [reference/api.md](reference/api.md#viết-lời-giải-bản-dịch). Viết xong chạy lại `topik gaps`: chỉ còn câu đã ghi "Cần người xem". Nhật ký mục "Tự quyết" ghi số câu và trường đã viết, không chép nội dung.
 

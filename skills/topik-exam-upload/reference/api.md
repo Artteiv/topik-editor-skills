@@ -30,7 +30,7 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 - `booklet`: đề PDF. Gắn trước, một mình, bằng `read: false` (`--attach`). JSON đề sau đó gửi kèm `mediaId` của PDF đã gắn (`--booklet <id>`): server cắt ảnh từ PDF này và so chữ với OCR của nó.
 - `solution`: cuốn giải (bảng đáp án, lời thoại, lời giải, bản dịch, bảng từ, bài mẫu Viết). JSON theo kind `solution`, gửi nhiều cụm trang trong một lần được. Chỉ gửi được sau khi PDF đề đã gắn (`bookletReady`).
 - `answer_key`, `script`: khi đáp án hoặc lời thoại là file riêng.
-- Gửi PDF không kèm JSON (không `--attach`) là để web đọc bằng Gemini: chỉ khi người dùng cho phép.
+- Gửi PDF không kèm JSON (không `--attach`) là để web đọc bằng Gemini: script từ chối, trừ khi có `--model-read` (chỉ khi người dùng cho phép). `--attach` đi một mình; mỗi lệnh một JSON đề.
 
 ## Sửa nhóm
 
@@ -98,6 +98,7 @@ Cùng route `save-group`. Câu 21 thiếu lời giải, bản dịch câu hỏi 
 }
 ```
 
+- `questions` bắt buộc: nhóm chỉ sửa trường của nhóm thì gửi `"questions": []`.
 - Khoá của `sentenceTranslations`: nhóm `instruction`, `example`, `passage_text`, `transcript`; câu `prompt`, `passage_text`, `given_sentence`, `labeled_items`, `transcript`. Lời thoại thêm `"speaker"`.
 - `ko` phải nằm trong chữ hiện tại của trường (bỏ thẻ, khoảng trắng gộp lại). Không có: `400 sentence_translation_text_mismatch` kèm `field`, `index`.
 - `source`: `ai` cho phần bạn viết; `booklet` là sách in, `admin` là người sửa, giữ nguyên khi chép lại.

@@ -22,6 +22,7 @@ from __future__ import annotations  # str | None on the Python 3.9 of macOS
 
 import argparse
 import datetime as dt
+import html
 import json
 import os
 import re
@@ -378,11 +379,21 @@ def cmd_import(a):
     for role, path in jsons:
         if role not in JSON_ROLES or not path:
             sys.exit(f"--json takes ROLE:FILE, ROLE one of {', '.join(JSON_ROLES)}")
-    json_booklet = any(role == "booklet" for role, _ in jsons)
-    if a.attach and (not a.booklet or json_booklet):
-        sys.exit("--attach needs --booklet, sent without a booklet JSON")
+    json_booklets = sum(role == "booklet" for role, _ in jsons)
+    json_booklet = json_booklets > 0
+    pdfs = [a.solution, a.answer_key, a.script]
+    if json_booklets > 1:
+        sys.exit("one booklet JSON per import: put the groups in one file or send twice")
+    if a.attach and (not a.booklet or json_booklet or jsons or any(pdfs)):
+        sys.exit("--attach goes alone: only --booklet <id>, no JSON or other PDF")
     if json_booklet and not a.booklet:
         sys.exit("a booklet JSON needs --booklet <attached booklet PDF id>")
+    # A PDF without the JSON of what it says is read by the web with Gemini.
+    model_read = any(pdfs) or (a.booklet and not a.attach and not json_booklet)
+    if model_read and not a.model_read:
+        sys.exit("this sends a PDF for the web to read with Gemini (paid): send "
+                 "the JSON you read instead (--json ROLE:FILE), or add "
+                 "--model-read only if the user allowed it")
     files = []
     # The booklet PDF of a booklet JSON is the one the JSON points at, not a
     # PDF for the web model to read.
@@ -512,10 +523,20 @@ CHOICE_TYPES = ("mcq", "order", "insert")
 
 
 def untranslated(owner: dict, fields: dict[str, str]) -> list[str]:
-    """Fields with text but no current (not stale) sentence translation."""
+    """Fields with text but no sentence translation, or with a stale one
+    (its Korean no longer in the text: save-group refuses to keep it)."""
     done = owner.get("sentenceTranslations") or {}
     return [f for f, key in fields.items() if owner.get(key)
-            and not any(not u.get("stale") for u in done.get(f) or [])]
+            and (not done.get(f) or any(u.get("stale") for u in done[f]))]
+
+
+def kept_translations(owner: dict) -> dict:
+    """The sentence translations to send back with a save-group, which
+    replaces the whole object: stale sentences left out."""
+    kept = {f: [{k: v for k, v in u.items() if k != "stale"}
+                for u in units if not u.get("stale")]
+            for f, units in (owner.get("sentenceTranslations") or {}).items()}
+    return {f: units for f, units in kept.items() if units}
 
 
 def exam_gaps(exam: dict) -> list[dict]:
@@ -536,11 +557,29 @@ def exam_gaps(exam: dict) -> list[dict]:
             if any(o.get("text") and not o.get("translation")
                    for o in q.get("options") or []):
                 missing.append("options")
-            if missing:
-                rows.append({"area": AREA[section["skill"]],
-                             "number": q.get("sourceNumber") or slot_number(exam, section, item),
-                             "question_id": q["id"], "group_id": q.get("groupId"),
-                             "missing": missing})
+            if not missing:
+                continue
+            row = {"area": AREA[section["skill"]],
+                   "number": q.get("sourceNumber") or slot_number(exam, section, item),
+                   "question_id": q["id"], "group_id": q.get("groupId"),
+                   "missing": missing,
+                   # Everything needed to write: no other command to run.
+                   "text": html.unescape(question_text(q)),
+                   "transcript": html.unescape(q.get("transcript") or g.get("transcript") or "") or None,
+                   "correct_option": q.get("correctOption"),
+                   "keep": kept_translations(q),
+                   # Sent back whole: save-group replaces the four options.
+                   # Unescaped: the server escapes the text it is sent.
+                   "options": [{"position": o["position"],
+                                "text": html.unescape(o["text"]) if o.get("text") else None,
+                                "mediaId": o.get("mediaId"),
+                                "translation": o.get("translation"),
+                                "translationSource": o.get("translationSource")}
+                               for o in sorted(q.get("options") or [],
+                                               key=lambda o: o["position"])]}
+            if any(m.startswith("group.") for m in missing):
+                row["group_keep"] = kept_translations(g)
+            rows.append(row)
     return rows
 
 
@@ -548,7 +587,10 @@ def cmd_gaps(a):
     """Choice questions still missing an explanation, a sentence translation
     of a field, or an option translation (section 7 of SKILL.md)."""
     rows = exam_gaps(load_exam(a.exam))
-    out({"questions": len(rows), "gaps": rows})
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(a.out).write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+    out({"saved": a.out, "questions": len(rows),
+         "missing": [[r["area"], r["number"], r["missing"]] for r in rows]})
 
 
 def media_rows(q: dict) -> list[tuple[str, dict]]:
@@ -747,6 +789,8 @@ def main() -> None:
         (["--script"], {"help": "listening script PDF media id"}),
         (["--attach"], {"action": "store_true",
                          "help": "attach the booklet PDF without the web reading it"}),
+        (["--model-read"], {"action": "store_true",
+                             "help": "let the web read the PDFs with Gemini (paid): only if the user allowed it"}),
         (["--json"], {"action": "append",
                       "help": "ROLE:FILE, JSON you wrote (role booklet, answer_key, script or solution); repeatable"}))
     add("formats", cmd_formats, "save the prompt and JSON Schema of each kind",
@@ -765,7 +809,8 @@ def main() -> None:
     add("text", cmd_text, "questions as text blocks (exam id or saved JSON)", E,
         (["--area"], {"choices": list(SKILL)}),
         (["--numbers"], {"help": "e.g. 37 or 1-20"}))
-    add("gaps", cmd_gaps, "questions missing an explanation or a translation", E)
+    add("gaps", cmd_gaps, "questions missing an explanation or a translation", E,
+        (["--out"], {"default": ".upload/gaps.json"}))
     add("checks", cmd_checks, "pictures, underlines and OCR flags to check on the page", E)
     add("crop-flags", cmd_crop_flags, "cut the line of every open ocr_mismatch flag", E,
         (["--out"], {"required": True, "help": "folder for the PNG files"}))
