@@ -26,6 +26,7 @@
 
 ## Tự quyết
 - Lời giải tự viết: Đọc 3, 7, 12
+- Bản dịch tự viết: Đọc 3 (`prompt`, `options`), Đọc 7–8 (`group.passage_text`)
 - Chữ trong ảnh tự chép: Nghe 1–3, Viết 53
 
 ## Cần người xem

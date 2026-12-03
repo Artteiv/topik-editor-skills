@@ -501,6 +501,56 @@ def cmd_text(a):
     out(rows)
 
 
+# Fields the API translates sentence by sentence (sentenceTranslations keys),
+# with the exam JSON key that holds each field's text.
+GROUP_TRANSLATED = {"instruction": "instruction", "example": "example",
+                    "passage_text": "passageText", "transcript": "transcript"}
+QUESTION_TRANSLATED = {"prompt": "prompt", "passage_text": "passageText",
+                       "given_sentence": "givenSentence",
+                       "labeled_items": "labeledItems", "transcript": "transcript"}
+CHOICE_TYPES = ("mcq", "order", "insert")
+
+
+def untranslated(owner: dict, fields: dict[str, str]) -> list[str]:
+    """Fields with text but no current (not stale) sentence translation."""
+    done = owner.get("sentenceTranslations") or {}
+    return [f for f, key in fields.items() if owner.get(key)
+            and not any(not u.get("stale") for u in done.get(f) or [])]
+
+
+def exam_gaps(exam: dict) -> list[dict]:
+    rows, groups = [], set()
+    for section in exam["sections"]:
+        for item in sorted(section["items"], key=lambda i: i["order"]):
+            q = item.get("question")
+            if not q or q.get("type") not in CHOICE_TYPES:
+                continue
+            g = q.get("group") or {}
+            missing = []
+            if q.get("groupId") not in groups:
+                groups.add(q.get("groupId"))
+                missing += [f"group.{f}" for f in untranslated(g, GROUP_TRANSLATED)]
+            if not (q.get("explanation") or "").strip():
+                missing.append("explanation")
+            missing += untranslated(q, QUESTION_TRANSLATED)
+            if any(o.get("text") and not o.get("translation")
+                   for o in q.get("options") or []):
+                missing.append("options")
+            if missing:
+                rows.append({"area": AREA[section["skill"]],
+                             "number": q.get("sourceNumber") or slot_number(exam, section, item),
+                             "question_id": q["id"], "group_id": q.get("groupId"),
+                             "missing": missing})
+    return rows
+
+
+def cmd_gaps(a):
+    """Choice questions still missing an explanation, a sentence translation
+    of a field, or an option translation (section 7 of SKILL.md)."""
+    rows = exam_gaps(load_exam(a.exam))
+    out({"questions": len(rows), "gaps": rows})
+
+
 def media_rows(q: dict) -> list[tuple[str, dict]]:
     g = q.get("group") or {}
     rows = [("group.imageMedia", g.get("imageMedia")),
@@ -715,6 +765,7 @@ def main() -> None:
     add("text", cmd_text, "questions as text blocks (exam id or saved JSON)", E,
         (["--area"], {"choices": list(SKILL)}),
         (["--numbers"], {"help": "e.g. 37 or 1-20"}))
+    add("gaps", cmd_gaps, "questions missing an explanation or a translation", E)
     add("checks", cmd_checks, "pictures, underlines and OCR flags to check on the page", E)
     add("crop-flags", cmd_crop_flags, "cut the line of every open ocr_mismatch flag", E,
         (["--out"], {"required": True, "help": "folder for the PNG files"}))

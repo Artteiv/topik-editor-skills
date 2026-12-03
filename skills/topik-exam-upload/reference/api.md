@@ -16,7 +16,7 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 | Gắn audio Nghe | `PUT /v1/admin/exams/{id}/sections/{sectionId}/audio` `{audioMediaId}` | `set-audio` |
 | Mốc audio | `GET /v1/admin/exams/{id}/sections/{sectionId}/audio-marks` | `audio-marks` |
 | Số trang, ảnh trang PDF | `GET /v1/media/{id}/pages`, `GET /v1/media/{id}/pages/{n}` | `pages` |
-| Cả đề | `GET /v1/admin/exams/{id}` | `exam`, `text`, `answers` |
+| Cả đề | `GET /v1/admin/exams/{id}` | `exam`, `text`, `answers`, `gaps` |
 | Cờ đang mở | `GET /v1/admin/exams/{id}/flags` | `flags` |
 | Đóng cờ | `POST /v1/admin/exams/{id}/flags/{flagId}/resolve` `{resolution}` | `resolve` |
 | Sửa nhóm và câu | `PUT /v1/admin/exams/{id}/groups/{groupId}` | `save-group` |
@@ -60,11 +60,47 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 - Trường của nhóm: `instruction`, `example` (〈보기〉), `passageText`, `transcript`, `translation`, `sentenceTranslations`, `glossary`, `imageMediaId`, `patternKey`.
 - Trường của câu: `prompt`, `passageText`, `givenSentence`, `labeledItems` (4 mục), `options` (đủ 4, phương án ảnh giữ `mediaId` cũ), `correctOption` (1–4), `acceptedAnswers`, `modelAnswer`, `charMin`, `charMax`, `explanation`, `translation`, `sentenceTranslations`, `glossary`, `transcript`, `type` (`mcq`, `order`, `insert`), `points`. Bản dịch phương án ở `options[].translation`.
 - Không gửi trường bản dịch hay bảng từ thì giữ nguyên. Gửi rỗng hoặc `null` là xoá: đừng làm (xem `SKILL.md`, mục Không làm).
+- `options` thay cả 4 phương án: phương án đã có `translation`, `translationSource` thì gửi lại nguyên, bỏ đi là xoá bản dịch. `sentenceTranslations` cũng thay cả object.
 - Gạch chân viết `<u>…</u>`. Chỗ trống viết `(   )`.
 - `409 question_has_answers`: đề đã có người làm. Chỉ gặp ở đề đã xuất bản: dừng, báo người dùng.
 - Kết quả trả `questions[].errors`: lý do câu chưa duyệt được.
 
 `GET /v1/admin/exams/{id}`: nhóm ở `sections[].items[].question.group`. Trang của nhóm ở `group.sourcePageFrom`, `sourcePageTo`. Ảnh có `imageMedia.text` (chữ trong ảnh) và `imageMedia.sourcePage`. Phương án ảnh ở `options[].media`.
+
+## Viết lời giải, bản dịch
+
+Cùng route `save-group`. Câu 21 thiếu lời giải, bản dịch câu hỏi và bản dịch phương án; nhóm thiếu bản dịch đoạn văn:
+
+```json
+{
+  "group": {
+    "sentenceTranslations": {
+      "passage_text": [
+        {"ko": "나는 비로소 집에 쌀이 떨어진 줄 알았다.", "vi": "Đến lúc đó tôi mới biết nhà đã hết gạo.", "source": "ai"}
+      ]
+    }
+  },
+  "questions": [
+    {
+      "id": "<question id>",
+      "explanation": "1. Dạng câu: …\n2. Phân tích câu: …\n3. Đáp án và cụm đáng học: …",
+      "sentenceTranslations": {
+        "prompt": [{"ko": "밑줄 친 부분에 나타난 '나'의 심정으로 알맞은 것을 고르십시오.", "vi": "Chọn tâm trạng của 'tôi' thể hiện ở phần gạch chân.", "source": "ai"}]
+      },
+      "options": [
+        {"position": 1, "text": "섭섭하다", "mediaId": null, "translation": "buồn tủi", "translationSource": "ai"},
+        {"position": 2, "text": "원만하다", "mediaId": null, "translation": "êm thấm", "translationSource": "ai"},
+        {"position": 3, "text": "초조하다", "mediaId": null, "translation": "bồn chồn", "translationSource": "ai"},
+        {"position": 4, "text": "든든하다", "mediaId": null, "translation": "vững dạ", "translationSource": "ai"}
+      ]
+    }
+  ]
+}
+```
+
+- Khoá của `sentenceTranslations`: nhóm `instruction`, `example`, `passage_text`, `transcript`; câu `prompt`, `passage_text`, `given_sentence`, `labeled_items`, `transcript`. Lời thoại thêm `"speaker"`.
+- `ko` phải nằm trong chữ hiện tại của trường (bỏ thẻ, khoảng trắng gộp lại). Không có: `400 sentence_translation_text_mismatch` kèm `field`, `index`.
+- `source`: `ai` cho phần bạn viết; `booklet` là sách in, `admin` là người sửa, giữ nguyên khi chép lại.
 
 ## Mã cờ hay gặp
 

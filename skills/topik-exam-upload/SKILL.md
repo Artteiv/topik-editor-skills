@@ -139,9 +139,26 @@ Chỗ sai chữ khác chỉ sửa khi gặp lúc đang xem trang vì một lý d
 
 Đóng cờ bằng `topik resolve <exam> <flag> <kết quả> --why "<căn cứ>"`, ví dụ `--why "ảnh cắt trang 9: OCR đọc sai"`. Script tự ghi mỗi cờ một dòng vào nhật ký. Căn cứ không chép chữ đề. Cờ tự đóng sau `save-group` thì ghi dòng sửa ở mục "Sửa sau khi gửi".
 
-## 7. Nội dung còn thiếu: không hỏi giữa chừng
+## 7. Nội dung còn thiếu: lời giải, bản dịch
 
-Sau bước 3, xem câu nào còn thiếu lời giải, bản dịch, bài mẫu Viết, chữ trong ảnh không chép được (sách không in, không phải bạn bỏ sót). Yêu cầu của người dùng nói rõ bạn được tự viết nội dung còn thiếu thì tự viết. Câu chung như "tự quyết", "làm tới khi xong" không tính là cho phép. Yêu cầu không nói gì thì **đừng hỏi giữa chừng** (hỏi là dừng việc): không tự viết, ghi số câu và trường còn thiếu vào "Cần người xem", làm tiếp, rồi hỏi trong báo cáo: bạn tự viết hay họ chuẩn bị tài liệu. Nội dung tự viết không gắn nhãn gì. Chỉ ghi số câu và trường vào nhật ký mục "Tự quyết".
+`topik gaps <exam>` liệt kê câu trắc nghiệm còn thiếu: `explanation` (lời giải), bản dịch theo câu của một trường (`prompt`, `passage_text`…; trường của nhóm ghi `group.<trường>`, chỉ ở câu đầu nhóm), `options` (phương án chữ chưa dịch). Bài mẫu Viết, chữ trong ảnh không chép được (sách không in, không phải bạn bỏ sót) thì tự xem.
+
+**Được tự viết không.** Yêu cầu của người dùng nói rõ bạn được tự viết lời giải, bản dịch thì viết theo dưới đây. Câu chung như "tự quyết", "làm tới khi xong" không tính là cho phép. Yêu cầu không nói gì thì **đừng hỏi giữa chừng** (hỏi là dừng việc): không tự viết, ghi số câu và trường còn thiếu vào "Cần người xem", làm tiếp, rồi hỏi trong báo cáo: bạn tự viết hay họ chuẩn bị tài liệu.
+
+**Cách viết**, mỗi nhóm một lần `save-group`, chỉ gửi câu có trong `gaps`:
+
+1. Nguồn là dữ liệu đã nhập: `topik text <exam> --numbers <câu>`, `topik answers <exam>`, lời thoại. Không mở lại ảnh trang. Không bịa ngoài đề, đáp án, lời thoại. Đáp án có vẻ sai thì không viết câu đó, ghi "Cần người xem".
+2. `explanation`: tiếng Việt, chữ thường (không markdown), đúng ba dòng tiêu đề của khung admin, mỗi bước 1–3 câu:
+   ```text
+   1. Dạng câu: …
+   2. Phân tích câu: … (ý chính, câu hay từ quyết định đáp án)
+   3. Đáp án và cụm đáng học: ② vì …; các phương án khác sai vì …. Cụm đáng học: 쌀이 떨어지다 (hết gạo), …
+   ```
+3. `sentenceTranslations`: object theo trường, mỗi trường một mảng câu `{"ko", "vi", "source": "ai"}`. `ko` chép đúng một câu của trường hiện tại, bỏ thẻ `<u>`: server từ chối câu không có trong trường (`400 sentence_translation_text_mismatch` kèm `field`, `index`; sửa `ko` cho khớp rồi gửi lại). Lời thoại (`transcript`) thêm `"speaker"` như in (`남자`, `여자`), `ko` không gồm nhãn người nói. Server **thay cả object**: nhóm hay câu đã có bản dịch trường khác thì chép nguyên các trường đó (lấy từ `topik exam`) vào object gửi đi.
+4. `options`: gửi đủ 4 phương án, `text`, `mediaId` như hiện tại. Phương án thiếu thì thêm `translation` và `"translationSource": "ai"`; phương án đã có bản dịch thì gửi lại nguyên `translation`, `translationSource`. Phương án ảnh không dịch.
+5. Không viết `glossary` (bảng từ chỉ lấy từ sách) và `translation` (bản dịch cả đoạn). Không gắn nhãn gì thêm ngoài `source`.
+
+Ví dụ body ở [reference/api.md](reference/api.md#viết-lời-giải-bản-dịch). Viết xong chạy lại `topik gaps`: chỉ còn câu đã ghi "Cần người xem". Nhật ký mục "Tự quyết" ghi số câu và trường đã viết, không chép nội dung.
 
 ## 8. Phiếu chấm câu Viết 53, 54
 
@@ -182,7 +199,7 @@ Viết tiếng Việt, ngắn, theo thứ tự:
 - Không đổi đáp án mà bảng đáp án in không nói vậy.
 - Không chép nội dung đề vào log hay báo cáo (có bản quyền). Ghi số câu, id. JSON đề chỉ để trong `.upload/` của thư mục đề.
 - Không gửi PDF cho web đọc khi người dùng chưa cho phép (xem đầu file).
-- Không xoá bảng từ (`glossary`), bản dịch theo câu (`sentenceTranslations`), bản dịch phương án (`options[].translation`), bản dịch (`translation`): không gửi các trường này rỗng hay `null` trong `save-group`. Nghi là máy tự sinh, sách không in thì để nguyên, ghi "Cần người xem".
+- Không xoá bảng từ (`glossary`), bản dịch theo câu (`sentenceTranslations`), bản dịch phương án (`options[].translation`), bản dịch (`translation`): không gửi các trường này rỗng hay `null` trong `save-group`. Gửi `options` hay `sentenceTranslations` là thay cả mảng, cả object: chép lại phần đã có. Nghi là máy tự sinh, sách không in thì để nguyên, ghi "Cần người xem".
 
 ## Dấu hiệu đang làm sai
 
