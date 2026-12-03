@@ -42,7 +42,7 @@ Mở từng file, đừng đoán theo tên. Cần đủ:
 | Thứ | TOPIK II | TOPIK I |
 |---|---|---|
 | Đề PDF | Nghe 1–50, Viết 51–54, Đọc 1–50 (104 câu) | Nghe 1–30, Đọc 31–70 (70 câu) |
-| Audio Nghe | một file mp3 cho cả phần Nghe | như trên |
+| Audio Nghe | một file mp3 cho cả phần Nghe, hoặc thư mục track lẻ theo từng câu (30/31 file TOPIK I, 50/51 file TOPIK II) | như trên |
 | Đáp án trắc nghiệm | đủ mọi câu trắc nghiệm | như trên |
 
 Lời thoại, lời giải, bài mẫu Viết thường nằm chung file đáp án ("answers", "정답 및 해설"). Thiếu đề, audio hoặc đáp án thì **dừng**, báo người dùng thiếu gì, chưa tải gì.
@@ -62,6 +62,9 @@ Chạy lại sau khi bị ngắt: đọc `upload-log.md` trước, dùng lại �
 ```bash
 topik create-exam "HOT TOPIK ĐỎ 2020 – Đề 01" --type topik_2   # giữ id đề, id phần thi
 topik upload exam.pdf            # → media id
+# Nếu audio là thư mục nhiều track lẻ (30/31 file TOPIK I, 50/51 file TOPIK II):
+#   topik merge-audio "<thư mục track>" --out .upload/listening.mp3 --marks .upload/audio-track-marks.json
+# rồi upload .upload/listening.mp3 thay cho listening.mp3
 topik upload listening.mp3
 topik upload answers.pdf
 topik import <exam> --booklet <id đề PDF> --attach   # gắn PDF, web không đọc
@@ -69,6 +72,20 @@ topik job <exam> --wait          # status phải là succeeded
 topik set-audio <exam> <id mp3>  # server tự nghe và đặt mốc audio
 topik formats                    # prompt và schema vào .upload/formats/
 ```
+
+Nếu đã dùng `merge-audio` cho audio chia lẻ, sau khi nhập xong phần Nghe (bước 3b) thì đẩy luôn mốc ranh giới track lên để tận dụng dữ liệu chia sẵn (không phụ thuộc STT):
+
+```bash
+topik set-audio-marks <exam> .upload/audio-track-marks.json --wait
+```
+
+Server không nghe được audio (`topik call GET /v1/admin/audio-transcriptions/<id mp3>` trả `status` `failed`, ví dụ chưa cấu hình khóa STT) mà máy là Mac Apple Silicon có `topik-ai/.venv` (mlx-whisper), thì sau khi nhập xong phần Nghe cho máy này nghe rồi đặt mốc. Mất vài phút cho một phần Nghe:
+
+```bash
+topik transcribe-audio <exam> .upload/listening.mp3   # đúng file đã upload làm audio phần Nghe
+```
+
+**Cắt đuôi.** Phần Nghe tạo mới mặc định không cắt đuôi: mỗi câu, nhóm phát tới mốc đầu của câu, nhóm kế, nên câu đọc hai lần (TOPIK I) không mất lần sau. Chỉ bật khi người dùng yêu cầu: `topik audio-trim-end <exam> on` (tắt: `off`). Mốc cuối chỉ được giữ lúc server đặt mốc khi đang bật, nên bật **trước** `set-audio-marks` hay `transcribe-audio`. Bật sau thì mốc cuối không tự có lại (lúc tắt, server đã ghi mốc cuối bằng mốc đầu của câu kế): ghi vào báo cáo để admin đặt lại trên màn mốc audio. Tắt cũng làm mất mốc cuối đã có. `topik audio-marks <exam>` cho biết trạng thái ở `audioTrimEnd`.
 
 Đọc `.upload/formats/booklet.prompt.md`, `boxes.prompt.md`, `solution.prompt.md` (và `answer_key`, `script` nếu đáp án, lời thoại là file riêng). Đó là đúng hướng dẫn web đưa cho Gemini: làm theo, kể cả chép chữ đúng như in, `<u>…</u>` cho gạch chân, không tự suy đáp án. JSON phải khớp `*.schema.json` cùng thư mục.
 
@@ -180,7 +197,7 @@ Tối đa 10 mục mỗi danh sách, mỗi mục tối đa 500 ký tự.
 ## 9. Duyệt nhóm và kiểm cuối
 
 1. Nhóm nào không còn cờ mở: `topik confirm <exam> <group>`. Lỗi trả về (`errors`) thì sửa rồi duyệt lại.
-2. `topik audio-marks <exam>`: đơn vị nào `startMs` là `null`, hoặc `status` là `auto` mà `reasons` không rỗng, thì ghi vào báo cáo. Bạn không nghe được audio, đừng tự sửa mốc.
+2. `topik audio-marks <exam>`: trong `units`, đơn vị nào `startMs` là `null`, hoặc `status` là `auto` mà `reasons` không rỗng, thì ghi vào báo cáo. Bạn không nghe được audio, đừng tự sửa mốc.
 3. `topik checklist <exam>`: mọi `error` phải hết, trừ những thứ "Được để lại" ở đầu file, mỗi thứ có dòng "Cần người xem". `warning` còn lại thì ghi vào báo cáo.
 
 ## 10. Báo cáo cho người dùng

@@ -476,6 +476,132 @@ def listening_section(exam_id: str) -> str:
     return next(s["id"] for s in e["sections"] if s["skill"] == "listening")
 
 
+AUDIO_EXTS = {".mp3", ".wav", ".wma", ".m4a", ".aac", ".ogg", ".flac"}
+PCM_RATE = 44100
+PCM_CHANNELS = 2
+PCM_BYTES_PER_SEC = PCM_RATE * PCM_CHANNELS * 2  # s16le
+
+
+def find_ffmpeg() -> str:
+    env_bin = os.environ.get("TOPIK_FFMPEG")
+    if env_bin and Path(env_bin).is_file():
+        return env_bin
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    # Fallback to the workspace's ffmpeg-static binary when running inside topik/
+    for origin in (Path.cwd().resolve(), Path(__file__).resolve().parent):
+        for parent in (origin, *origin.parents):
+            candidate = parent / "topik-api" / "node_modules" / "ffmpeg-static" / "ffmpeg"
+            if candidate.is_file():
+                return str(candidate)
+    sys.exit("ffmpeg not found: install ffmpeg (e.g. brew install ffmpeg) or set TOPIK_FFMPEG")
+
+
+def natural_key(path: Path) -> list:
+    return [(0, int(p)) if p.isdigit() else (1, p.lower())
+            for p in re.split(r"(\d+)", path.name) if p]
+
+
+def infer_has_intro(files: list[Path], intro_flag: bool | None) -> bool:
+    if intro_flag is not None:
+        return intro_flag
+    n = len(files)
+    if n in (31, 51):
+        return True
+    if n in (30, 50):
+        return False
+    first_nums = re.findall(r"\d+", files[0].stem)
+    if first_nums and int(first_nums[-1]) == 0:
+        return True
+    sys.exit(f"cannot tell whether {n} tracks start with an intro track: "
+             "pass --intro or --no-intro")
+
+
+def cmd_merge_audio(a):
+    folder = Path(a.folder)
+    if not folder.is_dir():
+        sys.exit(f"folder not found: {folder}")
+    files = sorted(
+        (p for p in folder.iterdir()
+         if p.is_file() and not p.name.startswith(".")
+         and p.suffix.lower() in AUDIO_EXTS),
+        key=natural_key,
+    )
+    if len(files) < 2:
+        sys.exit(f"need at least 2 audio files in {folder}, found {len(files)}")
+    has_intro = infer_has_intro(files, a.intro)
+    ffmpeg = find_ffmpeg()
+
+    out_mp3 = Path(a.out)
+    out_mp3.parent.mkdir(parents=True, exist_ok=True)
+    marks_path = Path(a.marks)
+    marks_path.parent.mkdir(parents=True, exist_ok=True)
+
+    enc = subprocess.Popen(
+        [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+         "-f", "s16le", "-ar", str(PCM_RATE), "-ac", str(PCM_CHANNELS), "-i", "pipe:0",
+         "-c:a", "libmp3lame", "-b:a", "128k", "-write_xing", "0", str(out_mp3)],
+        stdin=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    assert enc.stdin is not None and enc.stderr is not None
+
+    tracks = []
+    total_bytes = 0
+    try:
+        for idx, track_file in enumerate(files):
+            start_bytes = total_bytes
+            dec = subprocess.Popen(
+                [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(track_file),
+                 "-f", "s16le", "-ar", str(PCM_RATE), "-ac", str(PCM_CHANNELS), "pipe:1"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+            assert dec.stdout is not None and dec.stderr is not None
+            while True:
+                chunk = dec.stdout.read(65536)
+                if not chunk:
+                    break
+                enc.stdin.write(chunk)
+                total_bytes += len(chunk)
+            dec_err = dec.stderr.read().decode("utf-8", "replace").strip()
+            if dec.wait() != 0:
+                raise RuntimeError(f"ffmpeg failed decoding {track_file.name}: {dec_err}")
+            q_num = (None if idx == 0 else idx) if has_intro else idx + 1
+            tracks.append({
+                "index": idx,
+                "question": q_num,
+                "file": track_file.name,
+                "startMs": round(start_bytes * 1000 / PCM_BYTES_PER_SEC),
+                "endMs": round(total_bytes * 1000 / PCM_BYTES_PER_SEC),
+            })
+        enc.stdin.close()
+        enc_err = enc.stderr.read().decode("utf-8", "replace").strip()
+        if enc.wait() != 0:
+            raise RuntimeError(f"ffmpeg failed encoding {out_mp3}: {enc_err}")
+    except Exception as e:
+        enc.kill()
+        enc.wait()
+        sys.exit(str(e))
+
+    duration_ms = round(total_bytes * 1000 / PCM_BYTES_PER_SEC)
+    payload = {
+        "audio": str(out_mp3),
+        "trackCount": len(files),
+        "hasIntro": has_intro,
+        "durationMs": duration_ms,
+        "tracks": tracks,
+    }
+    marks_path.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    out({
+        "audio": str(out_mp3),
+        "marks": str(marks_path),
+        "trackCount": len(files),
+        "hasIntro": has_intro,
+        "durationMs": duration_ms,
+        "size": out_mp3.stat().st_size,
+    })
+
+
 def cmd_set_audio(a):
     section = listening_section(a.exam)
     request("PUT", f"/v1/admin/exams/{a.exam}/sections/{section}/audio",
@@ -488,8 +614,174 @@ def cmd_audio_marks(a):
     d = data(request("GET",
                      f"/v1/admin/exams/{a.exam}/sections/{section}/audio-marks"))
     units = d.get("units", d) if isinstance(d, dict) else d
-    out([{k: u.get(k) for k in ("from", "to", "startMs", "endMs", "status",
-                                "reasons")} for u in units])
+    out({"audioTrimEnd": d.get("audioTrimEnd") if isinstance(d, dict) else None,
+         "units": [{k: u.get(k) for k in ("from", "to", "startMs", "endMs",
+                                          "status", "reasons")} for u in units]})
+
+
+def cmd_audio_trim_end(a):
+    section = listening_section(a.exam)
+    d = data(request("PUT",
+                     f"/v1/admin/exams/{a.exam}/sections/{section}/audio-trim-end",
+                     {"audioTrimEnd": a.state == "on"}))
+    out({"section": section, "audioTrimEnd": d.get("audioTrimEnd")})
+
+
+def wait_analysis(media_id: str) -> str | None:
+    deadline = time.time() + 300
+    status = None
+    while time.time() < deadline:
+        an = data(request("GET", f"/v1/admin/media/{media_id}/audio-analysis"))
+        status = an.get("status") if isinstance(an, dict) else None
+        if status in ("done", "failed"):
+            break
+        print(f"audio analysis {status}, waiting 5s", file=sys.stderr)
+        time.sleep(5)
+    return status
+
+
+WHISPER_MODEL = "mlx-community/whisper-large-v3-turbo"
+WHISPER_RATE = 16000
+# Run by topik-ai's venv, which has mlx-whisper: reads 16 kHz mono s16le PCM
+# (passing samples, so mlx-whisper does not look for ffmpeg on PATH).
+WHISPER_CODE = """
+import json, sys
+import mlx_whisper, numpy as np
+pcm = open(sys.argv[1], "rb").read()
+audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
+result = mlx_whisper.transcribe(audio, path_or_hf_repo=sys.argv[2], language="ko",
+    word_timestamps=True, verbose=None,
+    # Long answering pauses would otherwise make Whisper repeat itself.
+    condition_on_previous_text=False)
+json.dump(result["segments"], sys.stdout, ensure_ascii=False)
+"""
+
+
+def find_whisper_python() -> str:
+    env_bin = os.environ.get("TOPIK_WHISPER_PYTHON")
+    if env_bin and Path(env_bin).is_file():
+        return env_bin
+    for origin in (Path.cwd().resolve(), Path(__file__).resolve().parent):
+        for parent in (origin, *origin.parents):
+            candidate = parent / "topik-ai" / ".venv" / "bin" / "python"
+            if candidate.is_file():
+                return str(candidate)
+    sys.exit("python with mlx-whisper not found: set TOPIK_WHISPER_PYTHON "
+             "(Apple Silicon Mac only)")
+
+
+def whisper_payload(segments: list[dict]) -> dict:
+    """mlx-whisper segments as the API takes them (times in seconds)."""
+    return {
+        "provider": "local",
+        "model": WHISPER_MODEL,
+        "words": [{"word": w["word"].strip(), "start": w["start"], "end": w["end"]}
+                  for s in segments for w in s.get("words", [])],
+        "segments": [{"start": s["start"], "end": s["end"], "text": s["text"].strip(),
+                      "avgLogprob": s["avg_logprob"]} for s in segments],
+    }
+
+
+def cmd_transcribe_audio(a):
+    section = listening_section(a.exam)
+    marks = data(request("GET",
+                         f"/v1/admin/exams/{a.exam}/sections/{section}/audio-marks"))
+    media_id = marks.get("mediaId") if isinstance(marks, dict) else None
+    if not media_id:
+        sys.exit("section has no audio yet: run set-audio first")
+    audio = Path(a.audio)
+    if not audio.is_file():
+        sys.exit(f"audio not found: {audio}")
+    status = wait_analysis(media_id)
+    if status != "done":
+        sys.exit(f"audio analysis is {status}: the server needs it before taking the transcription")
+
+    python = find_whisper_python()
+    pcm = Path(a.work) / "listening-16k.pcm"
+    pcm.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([find_ffmpeg(), "-hide_banner", "-loglevel", "error", "-y",
+                    "-i", str(audio), "-f", "s16le", "-ac", "1",
+                    "-ar", str(WHISPER_RATE), str(pcm)], check=True)
+    print(f"transcribing {audio.name} with {WHISPER_MODEL} (a few minutes for a full "
+          "listening section)", file=sys.stderr)
+    started = time.time()
+    heard = subprocess.run([python, "-c", WHISPER_CODE, str(pcm), WHISPER_MODEL],
+                           stdout=subprocess.PIPE, check=True)
+    segments = json.loads(heard.stdout)
+    payload = whisper_payload(segments)
+    (Path(a.work) / "whisper.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    pcm.unlink()
+
+    stored = data(request("PUT", f"/v1/admin/audio-transcriptions/{media_id}", payload))
+    placed = data(request("POST",
+                          f"/v1/admin/exams/{a.exam}/sections/{section}/audio-marks/auto",
+                          {"mediaId": media_id}))
+    units = placed.get("units", []) if isinstance(placed, dict) else []
+    out({
+        "mediaId": media_id,
+        "transcription": stored.get("status") if isinstance(stored, dict) else stored,
+        "seconds": round(time.time() - started),
+        "segments": len(payload["segments"]),
+        "words": len(payload["words"]),
+        "units": len(units),
+        "unplaced": sum(1 for u in units if u.get("startMs") is None),
+        "toCheck": sum(1 for u in units if u.get("status") == "auto" and u.get("reasons")),
+    })
+
+
+def cmd_set_audio_marks(a):
+    raw = json.loads(Path(a.marks).read_text(encoding="utf-8-sig"))
+    tracks = raw.get("tracks") if isinstance(raw, dict) else raw
+    by_q = {t["question"]: t for t in tracks if t.get("question") is not None}
+
+    section = listening_section(a.exam)
+    d = data(request("GET",
+                     f"/v1/admin/exams/{a.exam}/sections/{section}/audio-marks"))
+    media_id = d.get("mediaId") if isinstance(d, dict) else None
+    units = d.get("units", []) if isinstance(d, dict) else []
+    if not media_id:
+        sys.exit("section has no audio yet: run set-audio first")
+    if not units:
+        sys.exit("no listening units yet: import the listening booklet first")
+
+    if a.wait:
+        wait_analysis(media_id)
+
+    placed = 0
+    skipped = []
+    missing = []
+    # Reverse order so each unit's successor already has its startMs when the
+    # server computes endBeforePause from the silence list.
+    for u in reversed(units):
+        if u.get("locked"):
+            skipped.append({"from": u["from"], "to": u["to"], "reason": "locked"})
+            continue
+        start_t = by_q.get(u["from"])
+        end_t = by_q.get(u["to"])
+        if not start_t:
+            missing.append({"from": u["from"], "to": u["to"]})
+            continue
+        body = {
+            "mediaId": media_id,
+            "kind": u["kind"],
+            "id": u["id"],
+            "startMs": int(start_t["startMs"]),
+            "status": "manual",
+        }
+        if a.with_end and end_t:
+            body["endMs"] = int(end_t["endMs"])
+        request("PUT", f"/v1/admin/exams/{a.exam}/sections/{section}/audio-marks",
+                body)
+        placed += 1
+
+    out({
+        "section": section,
+        "mediaId": media_id,
+        "placed": placed,
+        "skipped": list(reversed(skipped)),
+        "missing": list(reversed(missing)),
+    })
 
 
 def cmd_pages(a):
@@ -876,9 +1168,33 @@ def main() -> None:
     add("job", cmd_job, "latest import job of the exam", E,
         (["--wait"], {"action": "store_true",
                       "help": "poll until it is no longer queued or running"}))
+    add("merge-audio", cmd_merge_audio,
+        "merge per-question audio tracks into one CBR MP3 and record track marks",
+        (["folder"], {"help": "folder containing the split track files"}),
+        (["--out"], {"default": ".upload/listening.mp3",
+                     "help": "merged MP3 path (default .upload/listening.mp3)"}),
+        (["--marks"], {"default": ".upload/audio-track-marks.json",
+                       "help": "track offset JSON path (default .upload/audio-track-marks.json)"}),
+        (["--intro"], {"action": argparse.BooleanOptionalAction, "default": None,
+                       "help": "first track is intro/instructions (auto-detected for 30/31/50/51 tracks)"}))
     add("set-audio", cmd_set_audio, "attach the listening audio", E,
         (["media"], {}))
     add("audio-marks", cmd_audio_marks, "audio marks of the listening units", E)
+    add("audio-trim-end", cmd_audio_trim_end,
+        "on: each listening unit stops at its end mark; off: it plays to the next unit's start", E,
+        (["state"], {"choices": ["on", "off"]}))
+    add("set-audio-marks", cmd_set_audio_marks,
+        "push track-boundary audio marks from merge-audio to the exam", E,
+        (["marks"], {"help": "JSON file produced by merge-audio"}),
+        (["--with-end"], {"action": "store_true",
+                          "help": "also send each track's endMs instead of letting the server trim answering pauses"}),
+        (["--wait"], {"action": "store_true",
+                      "help": "wait for audio analysis before setting marks so the server trims answering pauses"}))
+    add("transcribe-audio", cmd_transcribe_audio,
+        "hear the listening audio with Whisper on this Mac, send it, place marks", E,
+        (["audio"], {"help": "the MP3 uploaded as the section audio"}),
+        (["--work"], {"default": ".upload",
+                      "help": "folder for whisper.json (default .upload)"}))
     add("pages", cmd_pages, "save PDF pages as PNG", (["media"], {}),
         (["--first"], {"type": int}), (["--last"], {"type": int}),
         (["--out"], {"default": "pages"}))
