@@ -353,9 +353,8 @@ def cmd_upload(a):
 JSON_ROLES = ("booklet", "answer_key", "script", "solution")
 
 
-def format_versions() -> dict:
-    return {f["kind"]: f["version"]
-            for f in data(request("GET", "/v1/admin/imports/formats"))}
+def import_formats() -> list[dict]:
+    return data(request("GET", "/v1/admin/imports/formats"))
 
 
 def cmd_formats(a):
@@ -363,7 +362,7 @@ def cmd_formats(a):
     folder = Path(a.out)
     folder.mkdir(parents=True, exist_ok=True)
     rows = []
-    for f in data(request("GET", "/v1/admin/imports/formats")):
+    for f in import_formats():
         prompt = folder / f"{f['kind']}.prompt.md"
         schema = folder / f"{f['kind']}.schema.json"
         prompt.write_text(f["prompt"], encoding="utf-8")
@@ -375,30 +374,35 @@ def cmd_formats(a):
 
 
 def cmd_import(a):
-    files = []
-    if a.attach and not a.booklet:
-        sys.exit("--attach needs --booklet")
     jsons = [j.partition(":")[::2] for j in a.json or []]
     for role, path in jsons:
         if role not in JSON_ROLES or not path:
             sys.exit(f"--json takes ROLE:FILE, ROLE one of {', '.join(JSON_ROLES)}")
     json_booklet = any(role == "booklet" for role, _ in jsons)
+    if a.attach and (not a.booklet or json_booklet):
+        sys.exit("--attach needs --booklet, sent without a booklet JSON")
     if json_booklet and not a.booklet:
         sys.exit("a booklet JSON needs --booklet <attached booklet PDF id>")
+    files = []
     # The booklet PDF of a booklet JSON is the one the JSON points at, not a
     # PDF for the web model to read.
     for role, media in (("booklet", None if json_booklet else a.booklet),
                         ("solution", a.solution), ("answer_key", a.answer_key),
                         ("script", a.script)):
-        if media:
-            files.append({"role": role, "mediaId": media,
-                          **({"read": False} if role == "booklet" and a.attach else {})})
-    versions = format_versions() if jsons else {}
+        if not media:
+            continue
+        entry = {"role": role, "mediaId": media}
+        if role == "booklet" and a.attach:
+            entry["read"] = False
+        files.append(entry)
+    versions = {f["kind"]: f["version"] for f in import_formats()} if jsons else {}
     for role, path in jsons:
-        files.append({"role": role,
-                      "result": json.loads(Path(path).read_text(encoding="utf-8-sig")),
-                      "formatVersion": versions[role],
-                      **({"mediaId": a.booklet} if role == "booklet" else {})})
+        entry = {"role": role,
+                 "result": json.loads(Path(path).read_text(encoding="utf-8-sig")),
+                 "formatVersion": versions[role]}
+        if role == "booklet":
+            entry["mediaId"] = a.booklet
+        files.append(entry)
     if not files:
         sys.exit("give at least one file")
     out(data(request("POST", f"/v1/admin/exams/{a.exam}/imports",
