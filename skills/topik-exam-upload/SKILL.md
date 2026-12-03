@@ -5,14 +5,18 @@ description: Use when asked to upload, import or put a TOPIK practice exam (đ�
 
 # Tải đề TOPIK lên web qua API
 
-Web tự đọc đề PDF bằng Gemini và tự đặt mốc audio. Bạn làm ba việc: đưa đủ file lên, kiểm những chỗ server không tự kiểm được (chữ trong ảnh, gạch chân), rồi xử lý cờ, duyệt nhóm cho tới khi chỉ còn bước xuất bản. **Không chép lại đề và không đọc cả đề**: việc đó tốn hàng triệu token mà vẫn sót lỗi. Chỉ mở trang mà một lệnh hay một cờ chỉ tới. **Xuất bản do người làm**: token API bị từ chối xuất bản, ẩn, xoá đề (`403 api_token_not_allowed`), đừng thử.
+**Bạn đọc đề và cuốn giải**, ghi thành JSON theo định dạng server đưa, rồi gửi lên. Server cắt ảnh theo khung bạn gửi, so chữ với OCR (Google Document AI) và gắn cờ ở chỗ lệch; server tự đặt mốc audio. Sau đó bạn kiểm những chỗ server không tự kiểm được (chữ trong ảnh, gạch chân), xử lý cờ, duyệt nhóm cho tới khi chỉ còn bước xuất bản.
+
+**Mỗi trang đọc một lần.** Gửi xong thì chỉ mở trang mà một cờ hay một lệnh kiểm chỉ tới, không đọc lại cả đề để soát: việc đó tốn token mà không bắt thêm lỗi, vì đọc lại thường lặp đúng lỗi cũ. Máy (OCR, checklist) chỉ ra chỗ sai, bạn sửa đúng chỗ đó.
+
+**Không gửi PDF cho web đọc** (`import --booklet <id>` không kèm `--attach`, `import --solution <id>`): web đọc bằng Gemini API, tốn tiền. Script từ chối, trừ khi thêm `--model-read`: chỉ thêm khi yêu cầu của người dùng cho phép rõ, ghi vào nhật ký. **Xuất bản do người làm**: token API bị từ chối xuất bản, ẩn, xoá đề (`403 api_token_not_allowed`), đừng thử.
 
 **Xong khi** và chỉ khi (hoặc khi bước 3 bảo dừng hẳn): `topik flags` không còn cờ mở, mọi nhóm đã duyệt, `topik checklist` hết `error`, trừ những thứ được để lại dưới đây.
 
 Được để lại, mỗi thứ một dòng lý do trong mục "Cần người xem":
 - Cờ bạn không tự xử lý được (cần nghe audio, cần sửa trang nguồn, đáp án sách có vẻ sai, `ocr_unavailable`, `structure_changed` nhóm in khác khung). Nhóm có cờ đó thì chưa duyệt được, nên checklist kéo theo `open_flags`, `unconfirmed_group`, `draft_question` **của đúng nhóm đó**: các mục này cũng được để lại.
 - Nhóm không có cờ mà `confirm` trả `errors` bạn không tự sửa được (cần nội dung sách không có, cần nghe audio): `unconfirmed_group`, `draft_question` của nhóm đó. Ghi lỗi `confirm` trả về.
-- `read_two_missing`, `missing_slot`, chỉ sau khi đã đọc lại PDF đề một lần theo bước 3. `points_total` (tổng điểm lệch) của phần thi có câu trống cũng được để lại, nếu số điểm thiếu đúng bằng điểm thể thức của các câu trống; lệch khác thì sửa điểm.
+- `missing_slot`, chỉ sau khi đã đọc lại đúng trang của chỗ trống một lần theo bước 3. `points_total` (tổng điểm lệch) của phần thi có câu trống cũng được để lại, nếu số điểm thiếu đúng bằng điểm thể thức của các câu trống; lệch khác thì sửa điểm.
 - `writing_guide_unreviewed`: luôn còn, người duyệt phiếu chấm.
 
 Mục `error` nào không ứng với một dòng "Cần người xem" như trên thì chưa xong. Chưa đạt thì làm tiếp, đừng viết báo cáo. Đề 30 cờ là bình thường: mỗi cờ chỉ cần một ảnh cắt và một quyết định.
@@ -49,36 +53,52 @@ Tạo file ở thư mục đề, theo mẫu [reference/upload-log.md](reference/
 
 Chạy lại sau khi bị ngắt: đọc `upload-log.md` trước, dùng lại đề đã tạo (`topik find-exam`), đừng tạo đề mới.
 
-## 3. Tải lên
+## 3. Tải lên và đọc đề
+
+### 3a. Tạo đề, tải file, gắn PDF đề
 
 ```bash
 topik create-exam "HOT TOPIK ĐỎ 2020 – Đề 01" --type topik_2   # giữ id đề, id phần thi
 topik upload exam.pdf            # → media id
 topik upload listening.mp3
 topik upload answers.pdf
-topik import <exam> --booklet <id đề PDF>
+topik import <exam> --booklet <id đề PDF> --attach   # gắn PDF, web không đọc
+topik job <exam> --wait          # status phải là succeeded
 topik set-audio <exam> <id mp3>  # server tự nghe và đặt mốc audio
-topik job <exam> --wait          # chờ đọc xong (vài phút)
-topik import <exam> --solution <id file đáp án>
+topik formats                    # prompt và schema vào .upload/formats/
+```
+
+Đọc `.upload/formats/booklet.prompt.md`, `boxes.prompt.md`, `solution.prompt.md` (và `answer_key`, `script` nếu đáp án, lời thoại là file riêng). Đó là đúng hướng dẫn web đưa cho Gemini: làm theo, kể cả chép chữ đúng như in, `<u>…</u>` cho gạch chân, không tự suy đáp án. JSON phải khớp `*.schema.json` cùng thư mục.
+
+### 3b. Đọc đề theo từng phần
+
+Mỗi phần một file, để mỗi lần chỉ giữ vài chục trang trong đầu: TOPIK II là Nghe 1–50, Viết 51–54, Đọc 1–50; TOPIK I là Nghe 1–30, Đọc 31–70. Phần dài thì chia nhỏ hơn (ví dụ Đọc 1–25, 26–50), miễn không cắt ngang một nhóm.
+
+1. `topik pages <id đề PDF> --first N --last M --out .upload/pages` cho trang của phần. Xem từng trang một lần.
+2. Ghi `.upload/booklet-<phần>.json`: chỉ `groups` của phần (nhóm, câu, phương án, ngữ liệu), kèm `boxes` cho **mọi** ảnh của phần (ngữ liệu là ảnh, phương án là tranh) theo `boxes.prompt.md`: trang, `box_2d` `[y0, x0, y1, x1]` thang 0–1000 của trang, đích của khung. Ảnh có chữ (biểu đồ, áp phích, email) thì chép chữ theo prompt.
+3. Kiểm khung ngay khi ghi: `topik crop <id đề PDF> <trang> y0,x0,y1,x1 --out .upload/crops/<tên>.png`, xem ảnh cắt có đủ hình, không lẹm sang câu khác. Ảnh không có khung thì server không tự tìm, chỉ gắn cờ `image_missing`: đừng bỏ khung.
+4. `topik import <exam> --booklet <id đề PDF> --json booklet:.upload/booklet-<phần>.json` rồi `topik job <exam> --wait`.
+   - `400 invalid_json`: `errors` chỉ đường dẫn từng chỗ sai. Sửa đúng chỗ đó, gửi lại. Chưa ghi gì nên gửi lại an toàn.
+   - Job `succeeded`: ghi `summary` vào nhật ký. Phần đã gửi thành công thì không gửi lại cả phần (sinh `field_conflict` ở mọi trường đã sửa): sửa bằng `save-group`.
+
+### 3c. Đọc cuốn giải
+
+Cuốn giải (đáp án, lời thoại, lời giải, bản dịch, bảng từ, bài mẫu Viết) đọc theo `solution.prompt.md`, từng cụm khoảng 4–6 trang: `topik pages <id file đáp án> --first N --last M --out .upload/pages`, ghi `.upload/solution-<trang đầu>-<trang cuối>.json`. Câu kéo sang trang sau thì đọc thêm trang đó cho đủ câu, câu bắt đầu ở trang sau thì để cụm sau. Mỗi câu nên nằm trọn trong một cụm. Các cụm gửi trong **cùng một lệnh** được gộp như các cụm của PDF (câu ở hai cụm giữ bản dài hơn); gửi ở hai lệnh khác nhau thì cùng một câu thành cờ `field_conflict`. Một lệnh tối đa 10 file: cuốn giải dài thì gửi 10 cụm, `job --wait`, rồi gửi tiếp.
+
+```bash
+topik import <exam> --json solution:.upload/solution-01-06.json --json solution:.upload/solution-07-12.json
 topik job <exam> --wait
 ```
 
-Sau mỗi `job`: `status` phải là `succeeded`. Lần đọc 1 (`reads`, `readNo` 1) phải có `doneQuestions` bằng `expectedQuestions`. Lần đọc 2 không có hai số này (luôn `null`): chỉ cần `status` là `succeeded`. File đáp án đọc xong có `report` (số đáp án, lời thoại, lời giải đọc được, câu thiếu `missing`): ghi số liệu này vào nhật ký.
+Đáp án hay lời thoại là file riêng (không phải cuốn giải) thì ghi theo `answer_key.prompt.md`, `script.prompt.md` và gửi `--json answer_key:<file>`, `--json script:<file>`.
 
-Job `succeeded` chưa đủ: xem từng lần đọc trong `reads`, rồi chạy `topik checklist <exam>`. **Đọc lại PDF đề một lần** khi job đầu xong mà có một trong các dấu hiệu sau. Làm ngay, trước khi gửi file đáp án và trước khi sửa gì:
-- `status` của job không phải `succeeded`;
-- lần đọc 2 có `status` khác `succeeded`, hoặc lần đọc 1 có `doneQuestions` nhỏ hơn `expectedQuestions`;
-- `topik checklist <exam>` có `read_two_missing` (hai lần đọc chưa được so) hoặc `missing_slot` (đề còn câu trống).
+Job xong có `report` của từng cụm (số đáp án, lời thoại, lời giải, bản dịch, `missing` là câu thiếu **bên trong** cụm): ghi vào nhật ký. Gửi hết các cụm thì chạy `topik solution-check <exam>`: liệt kê câu của đề không cụm nào có, kể cả câu rơi giữa hai cụm. Câu đó đọc lại đúng trang, gửi một cụm chỉ chứa nó; sách thật sự không in thì ghi nhật ký.
 
-Lệnh: `topik import <exam> --booklet <id đề PDF>` rồi `topik job <exam> --wait`. Gửi lại cùng media id là được, server đọc lại cả hai lần. Audio đã gắn giữ nguyên, server tự đặt lại mốc, không cần `set-audio` lại. Xong chạy lại `topik checklist`. Đọc lại không ghi đè chỗ đã sửa mà sinh cờ `field_conflict`, nên chỉ đọc lại trước khi sửa. Ghi cả hai job vào nhật ký.
+### 3d. Sau khi gửi
 
-Đọc lại rồi mà vẫn còn dấu hiệu thì **không đọc lần thứ ba**. Ghi vào "Cần người xem": lần đọc nào lỗi và mã lỗi, câu trống số mấy, ở khoảng trang nào (câu trống không có trang: lấy trang của câu trước và sau nó, `topik text <exam> --area 읽기 --numbers 36-38`). Rồi làm tiếp từ bước gửi file đáp án. Không tự tạo câu cho chỗ trống, không chép câu từ trang vào chỗ trống.
+`topik checklist <exam>`. Có `missing_slot` (đề còn câu trống) hoặc cờ `unit_rejected` (nhóm không ghi được, `message` nói lý do): xem lại đúng trang của nhóm đó, sửa JSON của nhóm, gửi lại một file chỉ chứa nhóm đó. Lần thứ hai vẫn không được thì **không thử lần ba**: ghi vào "Cần người xem" câu nào, trang nào, lỗi gì. Không tự tạo câu sách không in.
 
-**File đáp án** (job gửi `--solution`) có `status` khác `succeeded`: gửi lại đúng file đó một lần, không đổi vai trò. Vẫn lỗi thì ghi vào "Cần người xem": id job, `error`, file nào. Rồi làm tiếp các bước còn lại, trừ phần cần đáp án: nhóm có câu chưa có đáp án thì `confirm` không qua, để lại kèm lý do. **Không tự chép đáp án, lời thoại, bài mẫu từ ảnh trang** để thay file đáp án.
-
-`report.ocrPages` không rỗng: các trang đó web đọc bằng OCR vì Gemini từ chối (bản quyền), không có bản dịch. Xem ảnh các trang đó và đối chiếu đáp án 51–52, bài mẫu 53–54, lời thoại của câu trên trang (`topik text --numbers`). Sửa bằng `save-group` nếu thiếu chữ, ghi nhật ký.
-
-Gửi file đáp án mà bị `409 booklet_required` (không lần đọc PDF đề nào thành công) thì **dừng hẳn**: không làm tiếp các bước sau, viết báo cáo ngay, ghi lý do và id các job vào "Cần người xem".
+Gửi JSON mà bị `409 booklet_required` (PDF đề chưa gắn thành công) thì chạy lại bước 3a một lần; vẫn lỗi thì **dừng hẳn**, viết báo cáo, ghi id các job vào "Cần người xem".
 
 ## 4. Kiểm chữ trong ảnh, gạch chân và cờ OCR
 
@@ -97,7 +117,7 @@ Gửi file đáp án mà bị `409 booklet_required` (không lần đọc PDF đ
     - Chỉ là nhiễu (nhóm đúng là ở trang đang ghi): đóng `dismissed`.
   - **`ocr_unavailable`**: server chưa so được chữ, ví dụ Google lỗi. Không tự đóng, vì cờ này chặn xuất bản để người chạy lại nhập đề. Ghi vào "Cần người xem".
 
-Chỗ sai chữ khác chỉ sửa khi gặp lúc đang xem trang vì một lý do trên, hoặc khi có cờ.
+Chỗ sai chữ khác chỉ sửa khi gặp lúc đang xem trang vì một lý do trên, hoặc khi có cờ. Không đọc lại trang để soát lỗi của chính mình.
 
 ## 5. Đáp án
 
@@ -117,11 +137,29 @@ Chỗ sai chữ khác chỉ sửa khi gặp lúc đang xem trang vì một lý d
 - Sách chỉ in khác cách trình bày, câu và nội dung vẫn đúng nhóm của khung (ví dụ in lại lời dẫn trên từng câu): đóng `kept`, `--why` ghi trang và cách sách in.
 - Nhóm in thật sự khác khung (lời dẫn khác, câu thuộc nhóm khác): không đóng, ghi vào "Cần người xem": câu mấy, sách chia nhóm thế nào.
 
-Đóng cờ bằng `topik resolve <exam> <flag> <kết quả> --why "<căn cứ>"`, ví dụ `--why "ảnh cắt trang 9: OCR đọc sai"`. Script tự ghi mỗi cờ một dòng vào nhật ký. Căn cứ không chép chữ đề. Cờ tự đóng sau `save-group` thì ghi dòng sửa ở mục "Sửa so với bản web đọc".
+Đóng cờ bằng `topik resolve <exam> <flag> <kết quả> --why "<căn cứ>"`, ví dụ `--why "ảnh cắt trang 9: OCR đọc sai"`. Script tự ghi mỗi cờ một dòng vào nhật ký. Căn cứ không chép chữ đề. Cờ tự đóng sau `save-group` thì ghi dòng sửa ở mục "Sửa sau khi gửi".
 
-## 7. Nội dung còn thiếu: không hỏi giữa chừng
+## 7. Nội dung còn thiếu: lời giải, bản dịch
 
-Sau bước 3, xem câu nào còn thiếu lời giải, bản dịch, bài mẫu Viết, chữ trong ảnh không chép được. Yêu cầu của người dùng nói rõ bạn được tự viết nội dung còn thiếu thì tự viết. Câu chung như "tự quyết", "làm tới khi xong" không tính là cho phép. Yêu cầu không nói gì thì **đừng hỏi giữa chừng** (hỏi là dừng việc): không tự viết, ghi số câu và trường còn thiếu vào "Cần người xem", làm tiếp, rồi hỏi trong báo cáo: bạn tự viết hay họ chuẩn bị tài liệu. Nội dung tự viết không gắn nhãn gì. Chỉ ghi số câu và trường vào nhật ký mục "Tự quyết".
+`topik gaps <exam>` liệt kê câu trắc nghiệm còn thiếu (`missing`): `explanation` (lời giải), bản dịch theo câu của một trường (`prompt`, `passage_text`…; trường của nhóm ghi `group.<trường>`, chỉ ở câu đầu nhóm; trường có câu dịch đã cũ cũng tính là thiếu), `options` (phương án chữ chưa dịch). Mỗi dòng kèm sẵn mọi thứ cần để viết: `question` (chữ từng trường của câu, theo đúng khoá của `sentenceTranslations`), `group` (chữ từng trường của nhóm, chỉ ở dòng đầu của nhóm), `instruction` (lời dẫn) và `picture_text` (chữ trong ảnh) chỉ để hiểu câu, không dịch, `correct_option`, `keep` và `group_keep` (bản dịch còn đúng phải gửi lại), `options` (bốn phương án hiện tại). Phương án của câu `order`, `insert` là ký hiệu, không dịch. Lệnh in danh sách ngắn, chi tiết ghi ở `.upload/gaps.json`: đọc file đó theo từng nhóm. Bài mẫu Viết, chữ trong ảnh không chép được (sách không in, không phải bạn bỏ sót) thì tự xem.
+
+**Được tự viết không.** Yêu cầu của người dùng nói rõ bạn được tự viết lời giải, bản dịch thì viết theo dưới đây. Câu chung như "tự quyết", "làm tới khi xong" không tính là cho phép. Yêu cầu không nói gì thì **đừng hỏi giữa chừng** (hỏi là dừng việc): không tự viết, ghi số câu và trường còn thiếu vào "Cần người xem", làm tiếp, rồi hỏi trong báo cáo: bạn tự viết hay họ chuẩn bị tài liệu.
+
+**Cách viết**, mỗi nhóm một lần `save-group`, chỉ gửi câu có trong `gaps`:
+
+1. Nguồn là dòng của câu đó trong `gaps`, không cần lệnh nào khác. Chỉ mở ảnh trang (`topik pages`) khi đáp án nằm ở tranh, ảnh mà chữ không đủ để giải thích, ví dụ câu chọn tranh phần Nghe. Không bịa ngoài đề, đáp án, lời thoại. Đáp án có vẻ sai thì không viết câu đó, ghi "Cần người xem".
+2. `explanation`: tiếng Việt, chữ thường (không markdown), đúng ba dòng tiêu đề của khung admin, mỗi bước 1–3 câu:
+   ```text
+   1. Dạng câu: …
+   2. Phân tích câu: … (ý chính, câu hay từ quyết định đáp án)
+   3. Đáp án và cụm đáng học: ② vì …; các phương án khác sai vì …. Cụm đáng học: 쌀이 떨어지다 (hết gạo), …
+   ```
+3. `sentenceTranslations`: object theo trường, mỗi trường một mảng câu `{"ko", "vi", "source": "ai"}`. `ko` chép đúng một câu của trường đó trong `question` hay `group`, bỏ mọi thẻ (`<u>`, `<b>`): server từ chối câu không có trong trường (`400 sentence_translation_text_mismatch` kèm `field`, `index`; sửa `ko` cho khớp rồi gửi lại). Lời thoại (`transcript`) thêm `"speaker"` như in (`남자`, `여자`), `ko` không gồm nhãn người nói. Server **thay cả object**: bắt đầu từ `keep` của câu (`group_keep` của nhóm). Trường còn thiếu thì thêm; trường đã có một phần thì giữ các câu trong `keep`, chỉ thêm câu chưa có, xếp theo thứ tự câu trong trường. `keep` đã bỏ câu dịch cũ: chép lại câu cũ là bị `400`.
+4. `options`: gửi lại đủ 4 phương án từ `options` của `gaps` (đừng lấy `text` từ chỗ khác: `gaps` đã giải ký tự `&amp;`, server tự mã hoá lại). Phương án thiếu thì điền `translation` và `"translationSource": "ai"`; phương án đã có bản dịch thì giữ nguyên. Phương án ảnh không dịch.
+5. Nhóm chỉ thiếu bản dịch của trường nhóm vẫn gửi `"questions": []` (bắt buộc).
+6. Không viết `glossary` (bảng từ chỉ lấy từ sách) và `translation` (bản dịch cả đoạn). Không gắn nhãn gì thêm ngoài `source`.
+
+Ví dụ body ở [reference/api.md](reference/api.md#viết-lời-giải-bản-dịch). Viết xong chạy lại `topik gaps`: chỉ còn câu đã ghi "Cần người xem". Nhật ký mục "Tự quyết" ghi số câu và trường đã viết, không chép nội dung.
 
 ## 8. Phiếu chấm câu Viết 53, 54
 
@@ -151,7 +189,7 @@ Viết tiếng Việt, ngắn, theo thứ tự:
 
 1. Id và tên đề, trạng thái: bản nháp, chờ người xuất bản. Còn `error` nào khác `writing_guide_unreviewed` thì ghi "còn chặn xuất bản" và liệt kê mọi mã, kèm câu hay nhóm.
 2. **Còn thiếu hoặc cần người xem**: việc gì, câu nào, vì sao. Luôn có dòng phiếu chấm câu 53, 54.
-3. **Tự quyết**: liệt kê số câu theo từng loại (sửa chữ so với bản web, lỗi in đã sửa, cờ đã đóng, nội dung tự viết). Không kể lại nội dung.
+3. **Tự quyết**: liệt kê số câu theo từng loại (sửa chữ sau khi gửi, lỗi in đã sửa, cờ đã đóng, nội dung tự viết). Không kể lại nội dung.
 4. Đường dẫn `upload-log.md`.
 
 ## Không làm
@@ -160,19 +198,22 @@ Viết tiếng Việt, ngắn, theo thứ tự:
 - Không dùng trình duyệt hay giao diện web. Chỉ dùng API.
 - Không sửa nội dung khi chưa xem ảnh trang tương ứng.
 - Không đổi đáp án mà bảng đáp án in không nói vậy.
-- Không chép nội dung đề vào log hay báo cáo (có bản quyền). Ghi số câu, id.
-- Không xoá bảng từ (`glossary`), bản dịch theo câu (`sentenceTranslations`), bản dịch phương án (`options[].translation`), bản dịch (`translation`): không gửi các trường này rỗng hay `null` trong `save-group`. Nghi là máy tự sinh, sách không in thì để nguyên, ghi "Cần người xem".
+- Không chép nội dung đề vào log hay báo cáo (có bản quyền). Ghi số câu, id. JSON đề chỉ để trong `.upload/` của thư mục đề.
+- Không gửi PDF cho web đọc khi người dùng chưa cho phép (xem đầu file).
+- Không xoá bảng từ (`glossary`), bản dịch theo câu (`sentenceTranslations`), bản dịch phương án (`options[].translation`), bản dịch (`translation`): không gửi các trường này rỗng hay `null` trong `save-group`. Gửi `options` là thay cả 4 phương án: giữ nguyên `translation`, `translationSource` đang có. Sửa chữ (đoạn văn, câu hỏi, lời thoại) thì **không gửi** `sentenceTranslations`: server tự đánh dấu câu dịch cũ, `topik gaps` báo lại để viết ở bước 7; chép lại bản dịch cũ từ `topik exam` là bị `400`. Nghi là máy tự sinh, sách không in thì để nguyên, ghi "Cần người xem".
 
 ## Dấu hiệu đang làm sai
 
 | Ý nghĩ | Thực tế |
 |---|---|
-| "Để chắc ăn, đọc lại cả đề so với trang" | Tốn hàng triệu token, model mạnh vẫn sai. Chỉ xem trang mà `checks` hay cờ chỉ tới. |
+| "Để chắc ăn, đọc lại cả đề so với trang" | Tốn token, đọc lại lặp đúng lỗi cũ. Chỉ xem trang mà `checks` hay cờ chỉ tới. |
+| "Đọc cả đề một lượt rồi ghi một file" | Ghi theo phần (bước 3b), mỗi phần gửi xong mới sang phần sau. |
+| "Ảnh khó khoanh, bỏ `boxes` cho server tự tìm" | Server không tìm, chỉ gắn cờ `image_missing`. Khoanh và kiểm bằng `topik crop`. |
+| "Gửi PDF cho web đọc cho nhanh" | Tốn Gemini API. Chỉ khi người dùng cho phép rõ. |
 | "Cờ này chắc ổn, đóng hết cho xong" | Mỗi cờ một căn cứ, ghi nhật ký. |
 | "Đáp án sách có vẻ sai, sửa luôn" | Ghi vào "Cần người xem", không tự sửa. |
 | "Sách in sai, chép y như sách cho trung thành" | Sửa cho đúng (chính tả, ký hiệu lặp, lời dẫn lệch), ghi mục "Lỗi in đã sửa". Đáp án thì không tự sửa. |
 | "Còn nhiều cờ quá, ghi 'cần kiểm tra' rồi báo cáo" | Chưa xong. Mỗi cờ: một ảnh cắt hay một trang, một quyết định. Chỉ để lại cờ có lý do bạn không tự xử lý được. |
-| "Lần đọc 2 lỗi, ghi lại rồi làm tiếp" | Đọc lại PDF đề một lần theo bước 3 trước đã. |
 | "Bản dịch này sách không in, máy tự sinh, xoá đi" | Không xoá. Ghi "Cần người xem", người quyết. |
 | "Lưu cả đề ra JSON rồi đọc hết" | Dùng `topik text --numbers` cho đúng câu cần xem. |
 

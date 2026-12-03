@@ -10,12 +10,13 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 | Tìm đề | `GET /v1/admin/exams?q=` | `find-exam` |
 | Tạo đề | `POST /v1/admin/exams` `{title, type}` | `create-exam` |
 | Tải file (pdf ≤ 50 MB, mp3 ≤ 200 MB, ảnh ≤ 5 MB) | `POST /v1/media/uploads` `{fileName, size}` → `PUT` file lên `url` (không gửi token) → `POST /v1/media/uploads/{uploadId}/complete` `{fileName}` | `upload` |
-| Gửi file cho web đọc | `POST /v1/admin/exams/{id}/imports` `{files: [{role, mediaId}]}` | `import` |
+| Định dạng JSON (prompt, schema, version) | `GET /v1/admin/imports/formats` | `formats` |
+| Gắn PDF đề, gửi JSON (tối đa 10 file) | `POST /v1/admin/exams/{id}/imports` `{files: [{role, mediaId, read: false}]}` hoặc `{files: [{role, result, formatVersion, mediaId?}]}` | `import` |
 | Trạng thái lần nhập | `GET /v1/admin/exams/{id}/imports/latest` | `job` |
 | Gắn audio Nghe | `PUT /v1/admin/exams/{id}/sections/{sectionId}/audio` `{audioMediaId}` | `set-audio` |
 | Mốc audio | `GET /v1/admin/exams/{id}/sections/{sectionId}/audio-marks` | `audio-marks` |
 | Số trang, ảnh trang PDF | `GET /v1/media/{id}/pages`, `GET /v1/media/{id}/pages/{n}` | `pages` |
-| Cả đề | `GET /v1/admin/exams/{id}` | `exam`, `text`, `answers` |
+| Cả đề | `GET /v1/admin/exams/{id}` | `exam`, `text`, `answers`, `gaps` |
 | Cờ đang mở | `GET /v1/admin/exams/{id}/flags` | `flags` |
 | Đóng cờ | `POST /v1/admin/exams/{id}/flags/{flagId}/resolve` `{resolution}` | `resolve` |
 | Sửa nhóm và câu | `PUT /v1/admin/exams/{id}/groups/{groupId}` | `save-group` |
@@ -26,9 +27,10 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 
 ## Vai trò file khi nhập (`role`)
 
-- `booklet`: đề PDF. Gửi trước, một mình. Web đọc hai lần và so nhau.
-- `solution`: file đáp án kèm lời thoại, lời giải, bản dịch, bài mẫu. Web lấy bảng đáp án, lời thoại Nghe, lời giải, bản dịch, bài mẫu Viết. Chỉ gửi được sau khi đề PDF đã gắn (`bookletReady`).
+- `booklet`: đề PDF. Gắn trước, một mình, bằng `read: false` (`--attach`). JSON đề sau đó gửi kèm `mediaId` của PDF đã gắn (`--booklet <id>`): server cắt ảnh từ PDF này và so chữ với OCR của nó.
+- `solution`: cuốn giải (bảng đáp án, lời thoại, lời giải, bản dịch, bảng từ, bài mẫu Viết). JSON theo kind `solution`, gửi nhiều cụm trang trong một lần được. Chỉ gửi được sau khi PDF đề đã gắn (`bookletReady`).
 - `answer_key`, `script`: khi đáp án hoặc lời thoại là file riêng.
+- Gửi PDF không kèm JSON (không `--attach`) là để web đọc bằng Gemini: script từ chối, trừ khi có `--model-read` (chỉ khi người dùng cho phép). `--attach` đi một mình; mỗi lệnh một JSON đề.
 
 ## Sửa nhóm
 
@@ -58,21 +60,58 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 - Trường của nhóm: `instruction`, `example` (〈보기〉), `passageText`, `transcript`, `translation`, `sentenceTranslations`, `glossary`, `imageMediaId`, `patternKey`.
 - Trường của câu: `prompt`, `passageText`, `givenSentence`, `labeledItems` (4 mục), `options` (đủ 4, phương án ảnh giữ `mediaId` cũ), `correctOption` (1–4), `acceptedAnswers`, `modelAnswer`, `charMin`, `charMax`, `explanation`, `translation`, `sentenceTranslations`, `glossary`, `transcript`, `type` (`mcq`, `order`, `insert`), `points`. Bản dịch phương án ở `options[].translation`.
 - Không gửi trường bản dịch hay bảng từ thì giữ nguyên. Gửi rỗng hoặc `null` là xoá: đừng làm (xem `SKILL.md`, mục Không làm).
+- `options` thay cả 4 phương án: phương án đã có `translation`, `translationSource` thì gửi lại nguyên, bỏ đi là xoá bản dịch. `sentenceTranslations` cũng thay cả object.
 - Gạch chân viết `<u>…</u>`. Chỗ trống viết `(   )`.
 - `409 question_has_answers`: đề đã có người làm. Chỉ gặp ở đề đã xuất bản: dừng, báo người dùng.
 - Kết quả trả `questions[].errors`: lý do câu chưa duyệt được.
 
 `GET /v1/admin/exams/{id}`: nhóm ở `sections[].items[].question.group`. Trang của nhóm ở `group.sourcePageFrom`, `sourcePageTo`. Ảnh có `imageMedia.text` (chữ trong ảnh) và `imageMedia.sourcePage`. Phương án ảnh ở `options[].media`.
 
+## Viết lời giải, bản dịch
+
+Cùng route `save-group`. Câu 21 thiếu lời giải, bản dịch câu hỏi và bản dịch phương án; nhóm thiếu bản dịch đoạn văn:
+
+```json
+{
+  "group": {
+    "sentenceTranslations": {
+      "passage_text": [
+        {"ko": "나는 비로소 집에 쌀이 떨어진 줄 알았다.", "vi": "Đến lúc đó tôi mới biết nhà đã hết gạo.", "source": "ai"}
+      ]
+    }
+  },
+  "questions": [
+    {
+      "id": "<question id>",
+      "explanation": "1. Dạng câu: …\n2. Phân tích câu: …\n3. Đáp án và cụm đáng học: …",
+      "sentenceTranslations": {
+        "prompt": [{"ko": "밑줄 친 부분에 나타난 '나'의 심정으로 알맞은 것을 고르십시오.", "vi": "Chọn tâm trạng của 'tôi' thể hiện ở phần gạch chân.", "source": "ai"}]
+      },
+      "options": [
+        {"position": 1, "text": "섭섭하다", "mediaId": null, "translation": "buồn tủi", "translationSource": "ai"},
+        {"position": 2, "text": "원만하다", "mediaId": null, "translation": "êm thấm", "translationSource": "ai"},
+        {"position": 3, "text": "초조하다", "mediaId": null, "translation": "bồn chồn", "translationSource": "ai"},
+        {"position": 4, "text": "든든하다", "mediaId": null, "translation": "vững dạ", "translationSource": "ai"}
+      ]
+    }
+  ]
+}
+```
+
+- `questions` bắt buộc: nhóm chỉ sửa trường của nhóm thì gửi `"questions": []`.
+- Khoá của `sentenceTranslations`: nhóm `instruction` (không tự dịch lời dẫn), `example`, `passage_text`, `transcript`; câu `prompt`, `passage_text`, `given_sentence`, `labeled_items`, `transcript`. Lời thoại thêm `"speaker"`.
+- `ko` phải nằm trong chữ hiện tại của trường (bỏ mọi thẻ, giải ký tự `&amp;`, khoảng trắng gộp lại). Không có: `400 sentence_translation_text_mismatch` kèm `field`, `index`.
+- `source`: `ai` cho phần bạn viết; `booklet` là sách in, `admin` là người sửa, giữ nguyên khi chép lại.
+
 ## Mã cờ hay gặp
 
 | Mã | Nghĩa | Cách xem |
 |---|---|---|
-| `run_mismatch` | Hai lần đọc khác nhau; `suggestion` là lần đọc 2 | So cả hai với ảnh trang |
-| `read_only_once` | Nhóm chỉ một lần đọc có | Xem trang của nhóm, sửa nếu sai, rồi đóng cờ |
+| `run_mismatch`, `read_only_once` | Chỉ có khi web đọc bằng Gemini (hai lần đọc khác nhau, nhóm chỉ một lần đọc có) | Xem trang của nhóm, sửa nếu sai, rồi đóng cờ |
 | `field_conflict` | Lần nhập sau khác nội dung đang có | So với ảnh trang |
 | `missing_underline` | Câu hỏi về phần gạch chân mà chưa có `<u>` | Thêm đúng đoạn sách gạch |
-| `image_missing`, `image_box` | Thiếu ảnh hoặc khung ảnh lệch | Xem trang; khung ảnh sửa bằng `PATCH …/images/{mediaId}` `{box}` |
+| `image_missing` | JSON đề không có khung cho ảnh này (server không tự tìm) | Khoanh khung, kiểm bằng `topik crop`, gửi lại JSON chỉ của nhóm đó kèm `boxes` (ảnh trống thì được điền). Chữ của ảnh còn nằm ở đoạn văn thì bỏ bằng `save-group`. Rồi đóng `kept` nếu cờ chưa tự đóng |
+| `image_box` | Khung ảnh có thể lệch | Xem trang; sửa bằng `PATCH …/images/{mediaId}` `{box}` |
 | `script_mismatch` | Lời thoại không khớp audio hay đề | Xem trang lời thoại |
 | `points_mismatch` | Điểm in khác điểm theo thể thức | Theo thể thức, ghi nhật ký |
 | `incomplete_group`, `unit_rejected`, `structure_changed` | Nhóm thiếu câu, không ghi được, đổi cấu trúc | Đọc `message`; không tự sửa được thì ghi "Cần người xem" |
@@ -87,7 +126,7 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 
 `error` chặn xuất bản: `open_flags`, `unconfirmed_group`, `import_running`, `read_two_missing`, `empty_section`, `missing_slot`, `points_total`, `draft_question`, `writing_ungradable`, `writing_guide_unreviewed`. `warning`: `group_missing_audio`, `audio_marks_missing`, `audio_marks_unreviewed`.
 
-`read_two_missing` (hai lần đọc PDF đề chưa được so) và `missing_slot` (đề còn câu trống): đọc lại PDF đề một lần theo bước 3 của `SKILL.md`. Vẫn còn thì ghi "Cần người xem", không tự tạo câu.
+`missing_slot` (đề còn câu trống): đọc lại đúng trang của chỗ trống, gửi JSON của nhóm đó, theo bước 3d của `SKILL.md`. Vẫn còn thì ghi "Cần người xem", không tự tạo câu. `read_two_missing` chỉ có khi web đọc bằng Gemini.
 
 `writing_guide_unreviewed` (phiếu chấm 53, 54 chưa duyệt) luôn còn sau khi bạn xong: duyệt phiếu là việc của người, token bị từ chối.
 
