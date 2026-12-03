@@ -9,6 +9,7 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 | Kiểm token | `GET /v1/auth/me` | `whoami` |
 | Tìm đề | `GET /v1/admin/exams?q=` | `find-exam` |
 | Tạo đề | `POST /v1/admin/exams` `{title, type}` | `create-exam` |
+| Xoá đề nháp do token này tạo | `DELETE /v1/admin/exams/:id` | `delete-exam` |
 | Tải file (pdf ≤ 50 MB, mp3 ≤ 200 MB, ảnh ≤ 5 MB) | `POST /v1/media/uploads` `{fileName, size}` → `PUT` file lên `url` (không gửi token) → `POST /v1/media/uploads/{uploadId}/complete` `{fileName}` | `upload` |
 | Định dạng JSON (prompt, schema, version) | `GET /v1/admin/imports/formats` | `formats` |
 | Gắn PDF đề, gửi JSON (tối đa 10 file) | `POST /v1/admin/exams/{id}/imports` `{files: [{role, mediaId, read: false}]}` hoặc `{files: [{role, result, formatVersion, mediaId?}]}` | `import` |
@@ -134,4 +135,5 @@ Cùng route `save-group`. Câu 21 thiếu lời giải, bản dịch câu hỏi 
 
 - Tải file: 300 lần mỗi 15 phút. `429` kèm `Retry-After`: script tự chờ.
 - `403 insufficient_role`: route cần quyền admin, đừng thử vòng.
-- `403 api_token_not_allowed`: xuất bản, ẩn, xoá đề. Đó là việc của người.
+- `403 api_token_not_allowed`: xuất bản, ẩn đề. Đó là việc của người.
+- `403 exam_not_created_by_token`, `409 exam_published`: xoá đề không do token này tạo, hoặc đề đã từng xuất bản. Đừng thử vòng, báo người dùng.

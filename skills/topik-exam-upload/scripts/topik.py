@@ -323,6 +323,12 @@ def cmd_create_exam(a):
                       for s in e.get("sections") or []]})
 
 
+def cmd_delete_exam(a):
+    """A draft this token created; the server refuses any other exam."""
+    request("DELETE", f"/v1/admin/exams/{a.exam}")
+    out({"deleted": a.exam})
+
+
 def cmd_upload(a):
     """Start, PUT the file to the signed storage URL, complete: as the web does."""
     path = Path(a.file)
@@ -850,6 +856,8 @@ def main() -> None:
     add("create-exam", cmd_create_exam, "create a draft exam",
         (["title"], {}), (["--type"], {"default": "topik_2",
                                        "choices": ["topik_1", "topik_2"]}))
+    add("delete-exam", cmd_delete_exam,
+        "delete a draft exam this token created; uploaded files stay", E)
     add("upload", cmd_upload, "upload a file (pdf, mp3, png…), print media id",
         (["file"], {}))
     add("import", cmd_import, "send files to the exam import", E,
