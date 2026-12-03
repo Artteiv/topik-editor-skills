@@ -9,7 +9,7 @@ description: Use when asked to upload, import or put a TOPIK practice exam (đ�
 
 **Mỗi trang đọc một lần.** Gửi xong thì chỉ mở trang mà một cờ hay một lệnh kiểm chỉ tới, không đọc lại cả đề để soát: việc đó tốn token mà không bắt thêm lỗi, vì đọc lại thường lặp đúng lỗi cũ. Máy (OCR, checklist) chỉ ra chỗ sai, bạn sửa đúng chỗ đó.
 
-**Không gửi PDF cho web đọc** (`import --booklet <id>` không kèm `--attach`, `import --solution <id>`): web đọc bằng Gemini API, tốn tiền. Script từ chối, trừ khi thêm `--model-read`: chỉ thêm khi yêu cầu của người dùng cho phép rõ, ghi vào nhật ký. **Xuất bản do người làm**: token API bị từ chối xuất bản, ẩn, xoá đề (`403 api_token_not_allowed`), đừng thử.
+**Không gửi PDF cho web đọc** (`import --booklet <id>` không kèm `--attach`, `import --solution <id>`): web đọc bằng Gemini API, tốn tiền. Script từ chối, trừ khi thêm `--model-read`: chỉ thêm khi yêu cầu của người dùng cho phép rõ, ghi vào nhật ký. **Xuất bản do người làm**: token API bị từ chối xuất bản, ẩn đề (`403 api_token_not_allowed`), đừng thử. Xoá đề: chỉ đề nháp do chính token này tạo (mục 2).
 
 **Xong khi** và chỉ khi (hoặc khi bước 3 bảo dừng hẳn): `topik flags` không còn cờ mở, mọi nhóm đã duyệt, `topik checklist` hết `error`, trừ những thứ được để lại dưới đây.
 
@@ -52,6 +52,8 @@ Lời thoại, lời giải, bài mẫu Viết thường nằm chung file đáp 
 Tạo file ở thư mục đề, theo mẫu [reference/upload-log.md](reference/upload-log.md). Ghi ngay id đề khi có. Mỗi quyết định (sửa chữ, đóng cờ, sửa lỗi in, tự viết nội dung) ghi một dòng: câu nào, đổi gì, căn cứ (trang mấy). Người dùng đọc file này để biết bạn đã làm gì.
 
 Chạy lại sau khi bị ngắt: đọc `upload-log.md` trước, dùng lại đề đã tạo (`topik find-exam`), đừng tạo đề mới.
+
+**Xoá đề nháp do mình tạo** (`topik delete-exam <id>`): chỉ khi lượt này tạo trùng đề, tạo sai loại (`topik_1`/`topik_2`), hoặc nhập hỏng tới mức sửa lâu hơn làm lại. Id phải nằm trong `upload-log.md` của lượt này; đề khác thì hỏi người dùng, đừng thử. Ghi lý do vào nhật ký. Server dọn câu, nhóm, ảnh cắt của đề; PDF và audio đã tải vẫn còn: tạo đề mới rồi gắn lại đúng `media id` cũ, không tải lại. Lỗi: `403 exam_not_created_by_token` (đề người hay token khác tạo), `409 exam_published` (đề đã xuất bản, không ai xoá được), `409 import_running` (chờ job xong).
 
 ## 3. Tải lên và đọc đề
 
@@ -194,7 +196,7 @@ Viết tiếng Việt, ngắn, theo thứ tự:
 
 ## Không làm
 
-- Không xuất bản, ẩn, xoá đề. Không gọi route `DELETE`.
+- Không xuất bản, ẩn đề. Không gọi route `DELETE` nào khác ngoài `topik delete-exam` cho đề nháp mình tạo (mục 2).
 - Không dùng trình duyệt hay giao diện web. Chỉ dùng API.
 - Không sửa nội dung khi chưa xem ảnh trang tương ứng.
 - Không đổi đáp án mà bảng đáp án in không nói vậy.
