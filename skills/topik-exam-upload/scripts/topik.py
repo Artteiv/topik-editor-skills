@@ -350,15 +350,55 @@ def cmd_upload(a):
          "size": m.get("size")})
 
 
+JSON_ROLES = ("booklet", "answer_key", "script", "solution")
+
+
+def format_versions() -> dict:
+    return {f["kind"]: f["version"]
+            for f in data(request("GET", "/v1/admin/imports/formats"))}
+
+
+def cmd_formats(a):
+    """Save the prompt and JSON Schema of each kind the agent writes."""
+    folder = Path(a.out)
+    folder.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for f in data(request("GET", "/v1/admin/imports/formats")):
+        prompt = folder / f"{f['kind']}.prompt.md"
+        schema = folder / f"{f['kind']}.schema.json"
+        prompt.write_text(f["prompt"], encoding="utf-8")
+        schema.write_text(json.dumps(f["schema"], ensure_ascii=False, indent=1),
+                          encoding="utf-8")
+        rows.append({"kind": f["kind"], "version": f["version"],
+                     "prompt": str(prompt), "schema": str(schema)})
+    out(rows)
+
+
 def cmd_import(a):
     files = []
-    for role, media in (("booklet", a.booklet), ("solution", a.solution),
-                        ("answer_key", a.answer_key), ("script", a.script)):
+    if a.attach and not a.booklet:
+        sys.exit("--attach needs --booklet")
+    jsons = [j.partition(":")[::2] for j in a.json or []]
+    for role, path in jsons:
+        if role not in JSON_ROLES or not path:
+            sys.exit(f"--json takes ROLE:FILE, ROLE one of {', '.join(JSON_ROLES)}")
+    json_booklet = any(role == "booklet" for role, _ in jsons)
+    if json_booklet and not a.booklet:
+        sys.exit("a booklet JSON needs --booklet <attached booklet PDF id>")
+    # The booklet PDF of a booklet JSON is the one the JSON points at, not a
+    # PDF for the web model to read.
+    for role, media in (("booklet", None if json_booklet else a.booklet),
+                        ("solution", a.solution), ("answer_key", a.answer_key),
+                        ("script", a.script)):
         if media:
-            files.append({"role": role, "mediaId": media})
-    if a.json:
-        files.append({"role": a.json_role, "result": json.loads(Path(a.json).read_text(encoding="utf-8-sig")),
-                      "formatVersion": a.format_version})
+            files.append({"role": role, "mediaId": media,
+                          **({"read": False} if role == "booklet" and a.attach else {})})
+    versions = format_versions() if jsons else {}
+    for role, path in jsons:
+        files.append({"role": role,
+                      "result": json.loads(Path(path).read_text(encoding="utf-8-sig")),
+                      "formatVersion": versions[role],
+                      **({"mediaId": a.booklet} if role == "booklet" else {})})
     if not files:
         sys.exit("give at least one file")
     out(data(request("POST", f"/v1/admin/exams/{a.exam}/imports",
@@ -651,9 +691,12 @@ def main() -> None:
         (["--solution"], {"help": "answer/transcript/explanation PDF media id"}),
         (["--answer-key"], {"help": "answer key PDF media id"}),
         (["--script"], {"help": "listening script PDF media id"}),
-        (["--json"], {"help": "JSON result file instead of a PDF"}),
-        (["--json-role"], {"default": "answer_key"}),
-        (["--format-version"], {"default": "key-v1"}))
+        (["--attach"], {"action": "store_true",
+                         "help": "attach the booklet PDF without the web reading it"}),
+        (["--json"], {"action": "append",
+                      "help": "ROLE:FILE, JSON you wrote (role booklet, answer_key, script or solution); repeatable"}))
+    add("formats", cmd_formats, "save the prompt and JSON Schema of each kind",
+        (["--out"], {"default": ".upload/formats"}))
     add("job", cmd_job, "latest import job of the exam", E,
         (["--wait"], {"action": "store_true",
                       "help": "poll until it is no longer queued or running"}))

@@ -10,7 +10,8 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 | Tìm đề | `GET /v1/admin/exams?q=` | `find-exam` |
 | Tạo đề | `POST /v1/admin/exams` `{title, type}` | `create-exam` |
 | Tải file (pdf ≤ 50 MB, mp3 ≤ 200 MB, ảnh ≤ 5 MB) | `POST /v1/media/uploads` `{fileName, size}` → `PUT` file lên `url` (không gửi token) → `POST /v1/media/uploads/{uploadId}/complete` `{fileName}` | `upload` |
-| Gửi file cho web đọc | `POST /v1/admin/exams/{id}/imports` `{files: [{role, mediaId}]}` | `import` |
+| Định dạng JSON (prompt, schema, version) | `GET /v1/admin/imports/formats` | `formats` |
+| Gắn PDF đề, gửi JSON | `POST /v1/admin/exams/{id}/imports` `{files: [{role, mediaId, read: false}]}` hoặc `{files: [{role, result, formatVersion, mediaId?}]}` | `import` |
 | Trạng thái lần nhập | `GET /v1/admin/exams/{id}/imports/latest` | `job` |
 | Gắn audio Nghe | `PUT /v1/admin/exams/{id}/sections/{sectionId}/audio` `{audioMediaId}` | `set-audio` |
 | Mốc audio | `GET /v1/admin/exams/{id}/sections/{sectionId}/audio-marks` | `audio-marks` |
@@ -26,9 +27,10 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 
 ## Vai trò file khi nhập (`role`)
 
-- `booklet`: đề PDF. Gửi trước, một mình. Web đọc hai lần và so nhau.
-- `solution`: file đáp án kèm lời thoại, lời giải, bản dịch, bài mẫu. Web lấy bảng đáp án, lời thoại Nghe, lời giải, bản dịch, bài mẫu Viết. Chỉ gửi được sau khi đề PDF đã gắn (`bookletReady`).
+- `booklet`: đề PDF. Gắn trước, một mình, bằng `read: false` (`--attach`). JSON đề sau đó gửi kèm `mediaId` của PDF đã gắn (`--booklet <id>`): server cắt ảnh từ PDF này và so chữ với OCR của nó.
+- `solution`: cuốn giải (bảng đáp án, lời thoại, lời giải, bản dịch, bảng từ, bài mẫu Viết). JSON theo kind `solution`, gửi nhiều cụm trang trong một lần được. Chỉ gửi được sau khi PDF đề đã gắn (`bookletReady`).
 - `answer_key`, `script`: khi đáp án hoặc lời thoại là file riêng.
+- Gửi PDF không kèm JSON (không `--attach`) là để web đọc bằng Gemini: chỉ khi người dùng cho phép.
 
 ## Sửa nhóm
 
@@ -68,7 +70,7 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 
 | Mã | Nghĩa | Cách xem |
 |---|---|---|
-| `run_mismatch` | Hai lần đọc khác nhau; `suggestion` là lần đọc 2 | So cả hai với ảnh trang |
+| `run_mismatch`, `read_only_once` | Chỉ có khi web đọc bằng Gemini (hai lần đọc khác nhau, nhóm chỉ một lần đọc có) | So với ảnh trang |
 | `read_only_once` | Nhóm chỉ một lần đọc có | Xem trang của nhóm, sửa nếu sai, rồi đóng cờ |
 | `field_conflict` | Lần nhập sau khác nội dung đang có | So với ảnh trang |
 | `missing_underline` | Câu hỏi về phần gạch chân mà chưa có `<u>` | Thêm đúng đoạn sách gạch |
@@ -87,7 +89,7 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 
 `error` chặn xuất bản: `open_flags`, `unconfirmed_group`, `import_running`, `read_two_missing`, `empty_section`, `missing_slot`, `points_total`, `draft_question`, `writing_ungradable`, `writing_guide_unreviewed`. `warning`: `group_missing_audio`, `audio_marks_missing`, `audio_marks_unreviewed`.
 
-`read_two_missing` (hai lần đọc PDF đề chưa được so) và `missing_slot` (đề còn câu trống): đọc lại PDF đề một lần theo bước 3 của `SKILL.md`. Vẫn còn thì ghi "Cần người xem", không tự tạo câu.
+`missing_slot` (đề còn câu trống): đọc lại đúng trang của chỗ trống, gửi JSON của nhóm đó, theo bước 3d của `SKILL.md`. Vẫn còn thì ghi "Cần người xem", không tự tạo câu. `read_two_missing` chỉ có khi web đọc bằng Gemini.
 
 `writing_guide_unreviewed` (phiếu chấm 53, 54 chưa duyệt) luôn còn sau khi bạn xong: duyệt phiếu là việc của người, token bị từ chối.
 
