@@ -30,7 +30,11 @@ Cần skill `topik-exam-upload` cài cạnh skill này: script dùng môi trư�
       - `check`: một từ một nghĩa, đã chọn sẵn. **Chỉ ghi dòng khi nghĩa trong câu khác** (`간장` kho chỉ có "nước tương", câu dùng "gan"): `r3 w1: gan`.
    4. Viết `pass2.txt` (mỗi dòng một quyết định), rồi `vocab submit <examId> pass2.txt`. Thiếu dòng nào script báo `rows still to decide`.
    5. Đọc kết quả từng câu: `written` là xong. `text_changed` (chữ vừa bị sửa): lô sau lấy lại câu đó. `rejected`: đọc lý do; `unknown_word` là lỗi mã, xem lại `pass2.txt`; câu bị từ chối vì ít chữ thì lượt 1 thiếu chữ, làm lại câu đó ở lô sau.
-3. `vocab finish <examId>`: chọn từ vào bộ từ nháp. `error` liệt kê câu còn chưa bóc: chạy lại từ bước 1.
-4. Báo người dùng: số câu đã bóc, số từ chọn vào bộ, câu còn lại kèm lý do. Người xem bộ từ nháp ở màn **Từ vựng của đề** rồi xuất bản.
+3. `vocab finish <examId>`: chọn từ vào bộ từ nháp. `error` liệt kê câu còn chưa bóc: chạy lại từ bước 1. (Đề TOPIK II có `model answer` ở câu 53–54 cũng nằm trong nguồn chữ phải bóc.)
+4. **Rà lọc bộ từ nháp** (chỉ khi bộ từ đang `draft`; bộ đã `published` sẽ bị chặn `409 vocab_set_not_draft`):
+   1. `vocab review <examId>`: tải `vocab-review`, in danh sách từ đang có trong bộ (`Picked`, mã `p1..pN`) và ứng viên ngoài bộ (`Candidates`, mã `c1..cM`) kèm nghĩa theo câu và câu xuất hiện.
+   2. `vocab drop <examId> p3 p8 …`: bỏ các từ quá cơ bản, tên riêng, chữ lẻ hoặc nhiễu bị lọt khỏi bộ nháp (server ghi nhận vào `vocab_set_removed_words` để lần `finish` sau không tự nhặt lại). Không xoá trắng cả bộ để làm lại.
+   3. `vocab add <examId> c1 c4 [--file extra.json]`: thêm các từ/cụm cố định/thành ngữ đáng học bị sót. Nếu mục trong `--file` trùng từ đồng âm trong kho (`conflict`), script in danh sách `candidates` (`wordId`, `senseId`) và dừng với mã lỗi 1: chọn đúng `wordId` + `senseId` rồi chạy lại. Không gọi duyệt từ AI (`403 api_token_not_allowed`).
+5. Báo người dùng: số câu đã bóc, số từ trong bộ nháp (kèm các từ đã bỏ/thêm ở bước 4), câu còn lại kèm lý do. Người xem bộ từ nháp ở màn **Từ vựng của đề** rồi xuất bản.
 
 Nghĩa tiếng Việt: ngắn, đúng nghĩa trong câu, như mục từ điển ("đi", "được thực hiện"), không dịch cả câu.

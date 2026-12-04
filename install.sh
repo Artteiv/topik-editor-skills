@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Cài skill topik-exam-upload và topik-vocab-extraction trên macOS (hoặc Linux) và lưu môi trường mặc định (TOPIK_ENV),
-# token từng môi trường (TOPIK_API_TOKEN_LOCAL, _DEV, _PRODUCTION) vào ~/.config/topik/agent.env (quyền 600), nạp từ ~/.zshenv (mọi lần chạy zsh, kể cả agent chạy zsh -lc).
+# Cài bộ skill topik-exam-upload, topik-vocab-extraction và topik-exam-postprocess trên macOS (hoặc Linux)
+# và lưu môi trường mặc định (TOPIK_ENV), token từng môi trường (TOPIK_API_TOKEN_LOCAL, _DEV, _PRODUCTION)
+# vào ~/.config/topik/agent.env (quyền 600), nạp từ ~/.zshenv (mọi lần chạy zsh, kể cả agent chạy zsh -lc).
 # Địa chỉ API không cần đặt: skill đọc ở /api-config.json của web.
-# Chạy trong repo: bash install.sh [claude|codex|both] [--update]
+# Chạy trong repo: bash install.sh [claude|codex|agy|both|all] [--update]
 # Chạy từ GitHub: bash <(curl -fsSL https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.sh)
-# --update: không hỏi gì (agent chạy được), thay skill ở chỗ đã cài, giữ token và môi trường.
+# --update: không hỏi gì (agent chạy được), thay skill ở mọi đích đã cài, giữ token và môi trường.
 #   bash <(curl -fsSL https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.sh) --update
 set -euo pipefail
 
@@ -24,35 +25,41 @@ if [ ! -d "$skill" ]; then
   [ -d "$skill" ] || { echo "Tải về không thấy thư mục skill." >&2; exit 1; }
 fi
 
+targets=()
 if $update && [ -z "$agent" ]; then
-  # Cập nhật đúng nơi đã cài
-  has_claude=false; has_codex=false
-  [ -d "$HOME/.claude/skills/topik-exam-upload" ] && has_claude=true
-  [ -d "$HOME/.agents/skills/topik-exam-upload" ] && has_codex=true
-  if $has_claude && $has_codex; then agent=both
-  elif $has_claude; then agent=claude
-  elif $has_codex; then agent=codex; fi
-  [ -n "$agent" ] || { echo "Chưa cài skill ở ~/.claude/skills hay ~/.agents/skills. Chạy lệnh cài không có --update." >&2; exit 1; }
+  # Cập nhật mọi thư mục đích đã có (Claude, Codex, và ~/.gemini/config/skills của agy khi tồn tại)
+  [ -d "$HOME/.claude/skills/topik-exam-upload" ] && targets+=("$HOME/.claude/skills")
+  [ -d "$HOME/.agents/skills/topik-exam-upload" ] && targets+=("$HOME/.agents/skills")
+  [ -d "$HOME/.gemini/config/skills" ] && targets+=("$HOME/.gemini/config/skills")
+  [ "${#targets[@]}" -gt 0 ] || {
+    echo "Chưa cài skill ở ~/.claude/skills, ~/.agents/skills hay ~/.gemini/config/skills. Chạy lệnh cài không có --update." >&2
+    exit 1
+  }
+else
+  if [ -z "$agent" ]; then
+    echo "Cài cho agent nào?"
+    echo "  1. Claude Code (~/.claude/skills)"
+    echo "  2. Codex (~/.agents/skills)"
+    echo "  3. Antigravity / agy (~/.gemini/config/skills)"
+    echo "  4. Claude + Codex (both)"
+    echo "  5. Tất cả (all)"
+    read -r -p "Chọn 1–5: " choice
+    case $choice in 1) agent=claude ;; 2) agent=codex ;; 3) agent=agy ;; 4) agent=both ;; 5) agent=all ;; esac
+  fi
+  case $agent in
+    claude) targets=("$HOME/.claude/skills") ;;
+    codex) targets=("$HOME/.agents/skills") ;;
+    agy) targets=("$HOME/.gemini/config/skills") ;;
+    both) targets=("$HOME/.claude/skills" "$HOME/.agents/skills") ;;
+    all) targets=("$HOME/.claude/skills" "$HOME/.agents/skills" "$HOME/.gemini/config/skills") ;;
+    *) echo "Lựa chọn không hợp lệ." >&2; exit 1 ;;
+  esac
 fi
-if [ -z "$agent" ]; then
-  echo "Cài cho agent nào?"
-  echo "  1. Claude Code"
-  echo "  2. Codex"
-  echo "  3. Cả hai"
-  read -r -p "Chọn 1, 2 hoặc 3: " choice
-  case $choice in 1) agent=claude ;; 2) agent=codex ;; 3) agent=both ;; esac
-fi
-case $agent in
-  claude) targets=("$HOME/.claude/skills") ;;
-  codex) targets=("$HOME/.agents/skills") ;;
-  both) targets=("$HOME/.claude/skills" "$HOME/.agents/skills") ;;
-  *) echo "Lựa chọn không hợp lệ." >&2; exit 1 ;;
-esac
 
-# topik-vocab-extraction dùng môi trường, token của topik-exam-upload: cài cạnh nhau.
+# Ba skill dùng chung môi trường và token của topik-exam-upload: cài cạnh nhau.
 for dir in "${targets[@]}"; do
   mkdir -p "$dir"
-  for name in topik-exam-upload topik-vocab-extraction; do
+  for name in topik-exam-upload topik-vocab-extraction topik-exam-postprocess; do
     rm -rf "${dir:?}/$name"  # thay bản cũ bằng bản mới
     cp -R "$(dirname "$skill")/$name" "$dir/"
     echo "Đã chép skill vào $dir/$name"

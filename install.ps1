@@ -1,11 +1,11 @@
-﻿# Cài skill topik-exam-upload và topik-vocab-extraction trên Windows và lưu môi trường mặc định (TOPIK_ENV), token từng
+﻿# Cài bộ skill topik-exam-upload, topik-vocab-extraction và topik-exam-postprocess trên Windows và lưu môi trường mặc định (TOPIK_ENV), token từng
 # môi trường (TOPIK_API_TOKEN_LOCAL, _DEV, _PRODUCTION) vào biến môi trường của tài khoản người dùng (còn nguyên sau khi khởi động lại).
 # Địa chỉ API không cần đặt: skill đọc ở /api-config.json của web.
 # Chạy từ GitHub (trong PowerShell): iex ((irm https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.ps1) -replace '^\uFEFF')
-# Chạy trong repo: bấm đúp install.cmd, hoặc: powershell -ExecutionPolicy Bypass -File install.ps1 [-Agent claude|codex|both] [-Update]
-# -Update: không hỏi gì (agent chạy được), thay skill ở chỗ đã cài, giữ token và môi trường. Từ GitHub:
+# Chạy trong repo: bấm đúp install.cmd, hoặc: powershell -ExecutionPolicy Bypass -File install.ps1 [-Agent claude|codex|agy|both|all] [-Update]
+# -Update: không hỏi gì (agent chạy được), thay skill ở mọi đích đã cài, giữ token và môi trường. Từ GitHub:
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.ps1) -replace '^\uFEFF')) -Update
-param([ValidateSet('claude', 'codex', 'both')][string]$Agent, [switch]$Update)
+param([ValidateSet('claude', 'codex', 'agy', 'both', 'all')][string]$Agent, [switch]$Update)
 $ErrorActionPreference = 'Stop'
 
 $skill = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'skills\topik-exam-upload' } else { '' }
@@ -20,33 +20,35 @@ if (-not $skill -or -not (Test-Path $skill)) {
     if (-not (Test-Path $skill)) { throw 'Tải về không thấy thư mục skill.' }
 }
 
-if ($Update -and -not $Agent) {
-    # Cập nhật đúng nơi đã cài
-    $hasClaude = Test-Path (Join-Path $HOME '.claude\skills\topik-exam-upload')
-    $hasCodex = Test-Path (Join-Path $HOME '.agents\skills\topik-exam-upload')
-    if ($hasClaude -and $hasCodex) { $Agent = 'both' }
-    elseif ($hasClaude) { $Agent = 'claude' }
-    elseif ($hasCodex) { $Agent = 'codex' }
-    else { throw 'Chưa cài skill ở ~\.claude\skills hay ~\.agents\skills. Chạy lệnh cài không có -Update.' }
-}
-
-if (-not $Agent) {
-    Write-Host 'Cài cho agent nào?'
-    Write-Host '  1. Claude Code'
-    Write-Host '  2. Codex'
-    Write-Host '  3. Cả hai'
-    $Agent = @{ '1' = 'claude'; '2' = 'codex'; '3' = 'both' }[(Read-Host 'Chọn 1, 2 hoặc 3')]
-    if (-not $Agent) { throw 'Lựa chọn không hợp lệ.' }
-}
-
 $targets = @()
-if ($Agent -in 'claude', 'both') { $targets += Join-Path $HOME '.claude\skills' }
-if ($Agent -in 'codex', 'both') { $targets += Join-Path $HOME '.agents\skills' }
+if ($Update -and -not $Agent) {
+    # Cập nhật mọi thư mục đích đã có (Claude, Codex, và ~\.gemini\config\skills của agy khi tồn tại)
+    if (Test-Path (Join-Path $HOME '.claude\skills\topik-exam-upload')) { $targets += Join-Path $HOME '.claude\skills' }
+    if (Test-Path (Join-Path $HOME '.agents\skills\topik-exam-upload')) { $targets += Join-Path $HOME '.agents\skills' }
+    if (Test-Path (Join-Path $HOME '.gemini\config\skills')) { $targets += Join-Path $HOME '.gemini\config\skills' }
+    if ($targets.Count -eq 0) {
+        throw 'Chưa cài skill ở ~\.claude\skills, ~\.agents\skills hay ~\.gemini\config\skills. Chạy lệnh cài không có -Update.'
+    }
+} else {
+    if (-not $Agent) {
+        Write-Host 'Cài cho agent nào?'
+        Write-Host '  1. Claude Code (~/.claude/skills)'
+        Write-Host '  2. Codex (~/.agents/skills)'
+        Write-Host '  3. Antigravity / agy (~/.gemini/config/skills)'
+        Write-Host '  4. Claude + Codex (both)'
+        Write-Host '  5. Tất cả (all)'
+        $Agent = @{ '1' = 'claude'; '2' = 'codex'; '3' = 'agy'; '4' = 'both'; '5' = 'all' }[(Read-Host 'Chọn 1–5')]
+        if (-not $Agent) { throw 'Lựa chọn không hợp lệ.' }
+    }
+    if ($Agent -in 'claude', 'both', 'all') { $targets += Join-Path $HOME '.claude\skills' }
+    if ($Agent -in 'codex', 'both', 'all') { $targets += Join-Path $HOME '.agents\skills' }
+    if ($Agent -in 'agy', 'all') { $targets += Join-Path $HOME '.gemini\config\skills' }
+}
 
-# topik-vocab-extraction dùng môi trường, token của topik-exam-upload: cài cạnh nhau.
+# Ba skill dùng chung môi trường và token của topik-exam-upload: cài cạnh nhau.
 foreach ($dir in $targets) {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    foreach ($name in 'topik-exam-upload', 'topik-vocab-extraction') {
+    foreach ($name in 'topik-exam-upload', 'topik-vocab-extraction', 'topik-exam-postprocess') {
         $dest = Join-Path $dir $name
         if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }  # thay bản cũ bằng bản mới
         Copy-Item -Recurse (Join-Path (Split-Path $skill) $name) $dest

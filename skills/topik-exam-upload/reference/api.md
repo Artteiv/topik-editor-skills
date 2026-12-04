@@ -17,11 +17,13 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 | Nối thư mục track lẻ thành 1 MP3 CBR + xuất file mốc track (chạy local, dùng `ffmpeg`) | *(local)* | `merge-audio` |
 | Gắn audio Nghe | `PUT /v1/admin/exams/{id}/sections/{sectionId}/audio` `{audioMediaId}` | `set-audio` |
 | Mốc audio | `GET /v1/admin/exams/{id}/sections/{sectionId}/audio-marks` | `audio-marks` |
+| Đặt lại mốc audio tự động (ví dụ sau khi bổ sung `transcript`) | `POST /v1/admin/exams/{id}/sections/{sectionId}/audio-marks/auto` `{mediaId}` | `auto-audio-marks` |
+| Xuất đoạn STT đã nghe theo từng đơn vị Nghe thiếu `transcript` | `GET /v1/admin/audio-transcriptions/{mediaId}/segments` + `GET …/audio-marks` | `listening-stt` |
 | Bật, tắt cắt đuôi theo mốc cuối (ghi lại mốc của cả phần) | `PUT /v1/admin/exams/{id}/sections/{sectionId}/audio-trim-end` `{audioTrimEnd}` | `audio-trim-end on\|off` |
 | Đẩy mốc audio từ file của `merge-audio` | `PUT /v1/admin/exams/{id}/sections/{sectionId}/audio-marks` `{mediaId, kind, id, startMs, endMs?, status: "manual"}` | `set-audio-marks` |
 | Nghe audio bằng Whisper trên máy (mlx-whisper), gửi kết quả, đặt lại mốc | `PUT /v1/admin/audio-transcriptions/{mediaId}` `{provider, model, words, segments}` rồi `POST …/audio-marks/auto` `{mediaId}` | `transcribe-audio` |
 | Số trang, ảnh trang PDF | `GET /v1/media/{id}/pages`, `GET /v1/media/{id}/pages/{n}` | `pages` |
-| Cả đề | `GET /v1/admin/exams/{id}` | `exam`, `text`, `answers`, `gaps` |
+| Cả đề (kèm rà câu trắc nghiệm + Viết 51–54 còn thiếu nội dung) | `GET /v1/admin/exams/{id}` | `exam`, `text`, `answers`, `gaps` |
 | Cờ đang mở | `GET /v1/admin/exams/{id}/flags` | `flags` |
 | Đóng cờ | `POST /v1/admin/exams/{id}/flags/{flagId}/resolve` `{resolution}` | `resolve` |
 | Sửa nhóm và câu | `PUT /v1/admin/exams/{id}/groups/{groupId}` | `save-group` |
@@ -63,7 +65,7 @@ Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SK
 ```
 
 - Trường của nhóm: `instruction`, `example` (〈보기〉), `passageText`, `transcript`, `translation`, `sentenceTranslations`, `glossary`, `imageMediaId`, `patternKey`.
-- Trường của câu: `prompt`, `passageText`, `givenSentence`, `labeledItems` (4 mục), `options` (đủ 4, phương án ảnh giữ `mediaId` cũ), `correctOption` (1–4), `acceptedAnswers`, `modelAnswer`, `charMin`, `charMax`, `explanation`, `translation`, `sentenceTranslations`, `glossary`, `transcript`, `type` (`mcq`, `order`, `insert`), `points`. Bản dịch phương án ở `options[].translation`.
+- Trường của câu: `prompt`, `passageText`, `givenSentence`, `labeledItems` (4 mục), `options` (đủ 4, phương án ảnh giữ `mediaId` cũ, **chỉ dùng cho câu trắc nghiệm**), `correctOption` (1–4, **chỉ câu trắc nghiệm**), `acceptedAnswers`, `modelAnswer`, `charMin`, `charMax`, `explanation`, `translation`, `sentenceTranslations`, `glossary`, `transcript`, `type` (chỉ đổi giữa `mcq`, `order`, `insert` — **cấm gửi `type`, `options`, `correctOption` cho câu Viết 51–54**, server chặn `400 question_type_invalid`), `points`. Bản dịch phương án ở `options[].translation`.
 - Không gửi trường bản dịch hay bảng từ thì giữ nguyên. Gửi rỗng hoặc `null` là xoá: đừng làm (xem `SKILL.md`, mục Không làm).
 - `options` thay cả 4 phương án: phương án đã có `translation`, `translationSource` thì gửi lại nguyên, bỏ đi là xoá bản dịch. `sentenceTranslations` cũng thay cả object.
 - Gạch chân viết `<u>…</u>`. Chỗ trống viết `(   )`.
@@ -139,5 +141,6 @@ Cùng route `save-group`. Câu 21 thiếu lời giải, bản dịch câu hỏi 
 
 - Tải file: 300 lần mỗi 15 phút. `429` kèm `Retry-After`: script tự chờ.
 - `403 insufficient_role`: route cần quyền admin, đừng thử vòng.
-- `403 api_token_not_allowed`: xuất bản, ẩn đề. Đó là việc của người.
+- `403 api_token_not_allowed`: xuất bản, ẩn đề, gọi lượt Gemini bóc từ trên server, duyệt từ AI, xuất bản bộ từ. Đó là việc của người.
+- `409 vocab_set_not_draft`: token sửa, thêm, xoá từ trên bộ từ đã xuất bản (`published`).
 - `403 exam_not_created_by_token`, `409 exam_published`: xoá đề không do token này tạo, hoặc đề đã từng xuất bản. Đừng thử vòng, báo người dùng.

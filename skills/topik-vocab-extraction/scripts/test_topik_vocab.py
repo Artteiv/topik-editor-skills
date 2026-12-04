@@ -99,5 +99,247 @@ class Pass2(unittest.TestCase):
         self.assertEqual(sorted(missing), ["r2", "r4", "r5"])
 
 
+class VocabReviewCuration(unittest.TestCase):
+    def sample_review(self, set_id="set-1", set_status="draft", unextracted=False):
+        return {
+            "examId": "exam-1",
+            "examType": "topik_2",
+            "setId": set_id,
+            "setStatus": set_status,
+            "units": [
+                {
+                    "kind": "question",
+                    "questionId": "q12",
+                    "groupId": None,
+                    "label": "Câu 12",
+                    "hasText": True,
+                    "extracted": True,
+                    "parts": [{"label": "passage", "text": "정부는 정책을 강화해야 한다."}],
+                    "words": [
+                        {
+                            "wordId": "w-pick-1",
+                            "senseId": "s-1",
+                            "term": "강화하다",
+                            "homonymNo": 0,
+                            "partOfSpeech": "verb",
+                            "meaning": "tăng cường",
+                            "forms": ["강화해야"],
+                            "aiSuggested": False,
+                            "isKeyword": True,
+                            "grade": "B",
+                            "level": 4,
+                            "examCount": 3,
+                            "score": 80,
+                            "excluded": None,
+                            "inSet": True,
+                        },
+                        {
+                            "wordId": "w-cand-low",
+                            "senseId": "s-2",
+                            "term": "정책",
+                            "homonymNo": 0,
+                            "partOfSpeech": "noun",
+                            "meaning": "chính sách",
+                            "forms": ["정책을"],
+                            "aiSuggested": False,
+                            "isKeyword": False,
+                            "grade": "B",
+                            "level": 3,
+                            "examCount": 5,
+                            "score": 55,
+                            "excluded": None,
+                            "inSet": False,
+                        },
+                        {
+                            "wordId": "w-excl",
+                            "senseId": "s-excl",
+                            "term": "고르다",
+                            "homonymNo": 0,
+                            "partOfSpeech": "verb",
+                            "meaning": "chọn",
+                            "forms": ["고르십시오"],
+                            "aiSuggested": False,
+                            "isKeyword": False,
+                            "grade": "A",
+                            "level": 1,
+                            "examCount": 20,
+                            "score": 0,
+                            "excluded": "instruction",
+                            "inSet": False,
+                        },
+                    ],
+                },
+                {
+                    "kind": "question",
+                    "questionId": "q54",
+                    "groupId": None,
+                    "label": "Câu 54",
+                    "hasText": True,
+                    "extracted": not unextracted,
+                    "parts": [{"label": "model answer", "text": "온실가스 감축을 강화해야 한다."}],
+                    "words": [
+                        {
+                            "wordId": "w-pick-1",
+                            "senseId": "s-1",
+                            "term": "강화하다",
+                            "homonymNo": 0,
+                            "partOfSpeech": "verb",
+                            "meaning": "tăng cường",
+                            "forms": ["강화해야"],
+                            "aiSuggested": False,
+                            "isKeyword": False,
+                            "grade": "B",
+                            "level": 4,
+                            "examCount": 3,
+                            "score": 80,
+                            "excluded": None,
+                            "inSet": True,
+                        },
+                        {
+                            "wordId": "w-pick-2",
+                            "senseId": "s-3",
+                            "term": "감축",
+                            "homonymNo": 0,
+                            "partOfSpeech": "noun",
+                            "meaning": "cắt giảm",
+                            "forms": ["감축을"],
+                            "aiSuggested": True,
+                            "isKeyword": False,
+                            "grade": "C",
+                            "level": 5,
+                            "examCount": 1,
+                            "score": 72,
+                            "excluded": None,
+                            "inSet": True,
+                        },
+                        {
+                            "wordId": "w-cand-high",
+                            "senseId": "s-4",
+                            "term": "온실가스",
+                            "homonymNo": 0,
+                            "partOfSpeech": "noun",
+                            "meaning": "khí nhà kính",
+                            "forms": ["온실가스"],
+                            "aiSuggested": False,
+                            "isKeyword": True,
+                            "grade": "C",
+                            "level": 5,
+                            "examCount": 2,
+                            "score": 92,
+                            "excluded": None,
+                            "inSet": False,
+                        },
+                    ],
+                },
+                {
+                    "kind": "group",
+                    "questionId": None,
+                    "groupId": "g-empty",
+                    "label": "Đoạn chung 1–2",
+                    "hasText": False,
+                    "extracted": False,
+                    "parts": [],
+                    "words": [],
+                },
+            ],
+        }
+
+    def test_index_and_render_review(self):
+        indexed = tv.index_review(self.sample_review())
+        self.assertEqual([p["code"] for p in indexed["picked"]], ["p1", "p2"])
+        self.assertEqual(indexed["picked"][0]["units"], ["Câu 12", "Câu 54"])
+        # Candidates ranked by score desc: 온실가스 (92) then 정책 (55); excluded omitted.
+        self.assertEqual([c["code"] for c in indexed["candidates"]], ["c1", "c2"])
+        self.assertEqual([c["term"] for c in indexed["candidates"]], ["온실가스", "정책"])
+
+        rendered = tv.render_review(indexed)
+        self.assertIn("Picked (2)", rendered)
+        self.assertIn("Candidates (2)", rendered)
+        self.assertIn("p1", rendered)
+        self.assertIn("강화하다", rendered)
+        self.assertIn("Câu 12, Câu 54", rendered)
+        self.assertIn("c1", rendered)
+        self.assertIn("온실가스", rendered)
+
+    def test_index_review_refuses_missing_set_or_unextracted_units(self):
+        with self.assertRaisesRegex(ValueError, "set"):
+            tv.index_review(self.sample_review(set_id=None))
+        with self.assertRaisesRegex(ValueError, "Câu 54"):
+            tv.index_review(self.sample_review(unextracted=True))
+
+    def test_resolve_drop_and_add_targets_and_refuse_published_set(self):
+        indexed = tv.index_review(self.sample_review())
+        raw_uuid = "11111111-2222-3333-4444-555555555555"
+        dropped = tv.resolve_drop_targets(indexed, ["p2", raw_uuid])
+        self.assertEqual(
+            dropped,
+            [
+                {"wordId": "w-pick-2", "term": "감축"},
+                {"wordId": raw_uuid, "term": raw_uuid},
+            ],
+        )
+        with self.assertRaises(ValueError):
+            tv.resolve_drop_targets(indexed, ["p99"])
+
+        added = tv.resolve_add_targets(
+            indexed,
+            ["c1"],
+            [{"term": "발 벗고 나서다", "meaning": "xắn tay áo đứng ra", "partOfSpeech": "expression"}],
+        )
+        self.assertEqual(
+            added,
+            [
+                {"term": "온실가스", "wordId": "w-cand-high", "senseId": "s-4"},
+                {"term": "발 벗고 나서다", "meaning": "xắn tay áo đứng ra", "partOfSpeech": "expression"},
+            ],
+        )
+        with self.assertRaises(ValueError):
+            tv.resolve_add_targets(indexed, ["c99"], [])
+
+        published = tv.index_review(self.sample_review(set_status="published"))
+        with self.assertRaisesRegex(ValueError, "draft"):
+            tv.resolve_drop_targets(published, ["p1"])
+        with self.assertRaisesRegex(ValueError, "draft"):
+            tv.resolve_add_targets(published, ["c1"], [])
+
+    def test_format_bulk_failures_lists_conflict_candidates(self):
+        ok_only = [{"status": "linked", "term": "온실가스", "candidates": [], "error": None}]
+        self.assertEqual(tv.format_bulk_failures(ok_only), [])
+
+        failures = tv.format_bulk_failures([
+            {
+                "status": "conflict",
+                "term": "배",
+                "candidates": [
+                    {
+                        "id": "w-pear",
+                        "term": "배",
+                        "homonymNo": 1,
+                        "partOfSpeech": "noun",
+                        "senses": [{"id": "s-pear", "meaning": "quả lê"}],
+                    },
+                    {
+                        "id": "w-ship",
+                        "term": "배",
+                        "homonymNo": 2,
+                        "partOfSpeech": "noun",
+                        "senses": [{"id": "s-ship", "meaning": "con tàu"}],
+                    },
+                ],
+                "error": None,
+            },
+            {
+                "status": "invalid",
+                "term": "???",
+                "candidates": [],
+                "error": "meaning_required",
+            },
+        ])
+        self.assertEqual(len(failures), 2)
+        self.assertIn("w-pear", failures[0])
+        self.assertIn("s-ship", failures[0])
+        self.assertIn("meaning_required", failures[1])
+
+
 if __name__ == "__main__":
     unittest.main()
