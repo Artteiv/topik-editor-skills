@@ -47,6 +47,17 @@ class Pass1(unittest.TestCase):
         self.assertEqual(len(errors), 2)
 
 
+class Coverage(unittest.TestCase):
+    UNITS = {"U1": {"tokens": ["학교에", "갔어요", "어제"]}, "U2": {"tokens": ["간장을"]}, "U3": {"tokens": ["좋아요"]}}
+
+    def test_refuses_a_unit_left_out_and_names_words_left_out(self):
+        rows, _ = tv.parse_pass1("## U1\n학교에 | 학교 | noun |\n갔어요 | 가다 | verb |\n## U2\n간장을 | 간장 | noun |\n")
+        errors, gaps = tv.uncovered(self.UNITS, rows)
+        # A unit sent with no words would be marked extracted with none.
+        self.assertEqual(errors, ["U3: no rows in pass 1"])
+        self.assertEqual(gaps, ["U1: 어제"])
+
+
 class Pass2(unittest.TestCase):
     def setUp(self):
         self.rows, _ = tv.parse_pass1(PASS1)

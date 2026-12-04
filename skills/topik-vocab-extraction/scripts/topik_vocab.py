@@ -59,6 +59,22 @@ def parse_pass1(text: str) -> tuple[list[dict], list[str]]:
     return rows, errors
 
 
+def uncovered(units: dict, rows: list[dict]) -> tuple[list[str], list[str]]:
+    """Units of the batch with no row (refused: sent with no words, a short
+    unit would be marked extracted with none), and words of the text with
+    no row (a warning: the server counts them against the coverage)."""
+    errors, gaps = [], []
+    for key, unit in units.items():
+        forms = {r["form"] for r in rows if r["unit"] == key}
+        if not forms:
+            errors.append(f"{key}: no rows in pass 1")
+            continue
+        left = [t for t in unit["tokens"] if t not in forms]
+        if left:
+            gaps.append(f"{key}: {' '.join(left)}")
+    return errors, gaps
+
+
 def candidates(row: dict, lookups: dict) -> tuple[str, list[dict]]:
     """What the row is decided among: (kind, store words). kind is check,
     choose, suggest, new or skip."""
@@ -224,8 +240,13 @@ def cmd_resolve(a):
     unknown = sorted({r["unit"] for r in rows} - set(units))
     if unknown:
         errors.append(f"units not in the batch: {', '.join(unknown)}")
+    missing, gaps = uncovered(units, rows)
+    errors += missing
     if errors:
         sys.exit("\n".join(errors))
+    if gaps:
+        print("# words of the text with no row (add them to pass1.txt and resolve again, unless left out on purpose):", file=sys.stderr)
+        print("\n".join(gaps), file=sys.stderr)
     items = {}
     for r in rows:
         if r["partOfSpeech"] not in SKIP_POS:
