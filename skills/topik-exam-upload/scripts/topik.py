@@ -619,6 +619,240 @@ def cmd_audio_marks(a):
                                           "status", "reasons")} for u in units]})
 
 
+def cmd_auto_audio_marks(a):
+    """Re-run automatic mark placement on the listening section (e.g. after
+    saving Listening transcripts so `auto` marks with matching scripts become
+    `checked`)."""
+    exam = load_exam(a.exam)
+    exam_id = exam.get("id") or a.exam
+    section = next((s for s in (exam.get("sections") or [])
+                    if s.get("skill") == "listening"), None)
+    if not section:
+        sys.exit("exam has no listening section")
+    media_id = section.get("audioMediaId")
+    if not media_id:
+        marks = data(request("GET",
+                             f"/v1/admin/exams/{exam_id}/sections/{section['id']}/audio-marks"))
+        media_id = marks.get("mediaId") if isinstance(marks, dict) else None
+    if not media_id:
+        sys.exit("section has no audio yet: run set-audio first")
+    placed = data(request("POST",
+                          f"/v1/admin/exams/{exam_id}/sections/{section['id']}/audio-marks/auto",
+                          {"mediaId": media_id}))
+    units = placed.get("units", []) if isinstance(placed, dict) else []
+    out({
+        "total": len(units),
+        "checked": sum(1 for u in units if u.get("status") == "checked"),
+        "auto": sum(1 for u in units if u.get("status") == "auto"),
+        "unmarked": sum(1 for u in units if u.get("startMs") is None),
+        "toCheck": sum(1 for u in units if u.get("status") == "auto" and u.get("reasons")),
+    })
+
+
+def slice_stt_segment(seg: dict, win_start: float, win_end: float) -> str:
+    """Text of `seg` falling inside `[win_start, win_end)`.
+
+    Segments wholly inside `[win_start, win_end]` keep their full text; segments
+    straddling a boundary are split by word midpoints `(startMs + endMs) / 2`
+    in `[win_start, win_end)`, or by the segment midpoint if `words` is empty.
+    """
+    s_start = seg["startMs"]
+    s_end = seg["endMs"]
+    if s_start >= win_end or s_end < win_start or (s_end == win_start and s_start < win_start):
+        return ""
+    if s_start >= win_start and s_end <= win_end:
+        return (seg.get("text") or "").strip()
+    words = seg.get("words") or []
+    if words:
+        kept = [
+            w["word"].strip()
+            for w in words
+            if (w.get("word") or "").strip()
+            and win_start <= (w["startMs"] + w["endMs"]) / 2 < win_end
+        ]
+        return " ".join(kept)
+    mid = (s_start + s_end) / 2
+    return (seg.get("text") or "").strip() if win_start <= mid < win_end else ""
+
+
+def format_stt_question(q: dict, number: int) -> dict:
+    pic = picture_text(q.get("imageMedia"))
+    return {
+        "number": number,
+        "id": q["id"],
+        "prompt": html.unescape(q["prompt"]) if q.get("prompt") else None,
+        "passage_text": html.unescape(q["passageText"]) if q.get("passageText") else None,
+        "picture_text": html.unescape(pic) if pic else None,
+        "options": [
+            {
+                "position": o["position"],
+                "text": (html.unescape(o["text"]) if o.get("text")
+                         else picture_text(o.get("media"))),
+            }
+            for o in sorted(q.get("options") or [], key=lambda o: o["position"])
+        ],
+        "correct_option": q.get("correctOption"),
+    }
+
+
+def align_stt_units(exam: dict, marks: dict, stt_segments: list[dict],
+                    include_all: bool = False) -> dict:
+    """Align stored Whisper `stt_segments` to Listening `marks['units']`.
+
+    Units without `startMs` go into `unmarked_units` without guessing text.
+    Each marked unit owns `[startMs, next_marked_startMs)`. On `topik_1`,
+    `shared_group_dialogue` is set `True` only for 2-question pairs at
+    `number >= 25` (`25-26`, `27-28`, `29-30`) whose `group.transcript` is
+    currently blank.
+    """
+    section = next((s for s in (exam.get("sections") or [])
+                    if s.get("skill") == "listening"), None)
+    q_by_id: dict[str, tuple[dict, int, dict, str | None]] = {}
+    groups: dict[str, dict] = {}
+    if section:
+        for item in sorted(section.get("items") or [], key=lambda i: i["order"]):
+            q = item.get("question")
+            if not q:
+                continue
+            num = q.get("sourceNumber") or slot_number(exam, section, item)
+            g = q.get("group") or {}
+            gid = g.get("id") or q.get("groupId")
+            q_by_id[q["id"]] = (q, num, g, gid)
+            if gid:
+                entry = groups.setdefault(gid, {"group": g, "questions": []})
+                entry["questions"].append((q, num))
+
+    raw_units = marks.get("units") or []
+    next_starts: list[float] = [float("inf")] * len(raw_units)
+    nxt = float("inf")
+    for idx in range(len(raw_units) - 1, -1, -1):
+        next_starts[idx] = nxt
+        if raw_units[idx].get("startMs") is not None:
+            nxt = raw_units[idx]["startMs"]
+
+    unmarked_units: list[dict] = []
+    units_out: list[dict] = []
+    missing_transcript_units = 0
+
+    for idx, u in enumerate(raw_units):
+        if u.get("startMs") is None:
+            unmarked_units.append({
+                "kind": u["kind"],
+                "id": u["id"],
+                "from": u["from"],
+                "to": u["to"],
+            })
+            continue
+
+        win_start = u["startMs"]
+        win_end = next_starts[idx]
+        lines = [
+            piece for s in stt_segments
+            if (piece := slice_stt_segment(s, win_start, win_end))
+        ]
+        stt_text = "\n".join(lines)
+
+        if u["kind"] == "group":
+            g_entry = groups.get(u["id"], {"group": {}, "questions": []})
+            g = g_entry["group"]
+            gid = u["id"]
+            q_entries = g_entry["questions"]
+            raw_tr = (g.get("transcript") or "").strip()
+            transcript = html.unescape(raw_tr) if raw_tr else None
+            shared_group_dialogue = False
+            target = "group.transcript"
+            question_id = None
+        else:
+            q, num, g, gid = q_by_id.get(u["id"], ({}, u["from"], {}, None))
+            g_entry = groups.get(gid, {"group": g, "questions": [(q, num)] if q else []})
+            g_qs = g_entry["questions"]
+            g_tr = (g.get("transcript") or "").strip()
+            q_tr = (q.get("transcript") or "").strip()
+            raw_tr = q_tr or g_tr
+            transcript = html.unescape(raw_tr) if raw_tr else None
+            shared_group_dialogue = (
+                exam.get("type") == "topik_1"
+                and len(g_qs) == 2
+                and all(qn >= 25 for _, qn in g_qs)
+                and not g_tr
+            )
+            target = "group.transcript" if shared_group_dialogue else "question.transcript"
+            question_id = u["id"]
+            q_entries = g_qs if shared_group_dialogue else ([(q, num)] if q else [])
+
+        if not transcript:
+            missing_transcript_units += 1
+        elif not include_all:
+            continue
+
+        aligned_unit = {
+            "kind": u["kind"],
+            "id": u["id"],
+            "from": u["from"],
+            "to": u["to"],
+            "group_id": gid,
+            "question_id": question_id,
+            "target": target,
+            "shared_group_dialogue": shared_group_dialogue,
+            "start_ms": win_start,
+            "next_start_ms": None if win_end == float("inf") else win_end,
+            "mark_end_ms": u.get("endMs"),
+            "mark_status": u.get("status"),
+            "stt_text": stt_text,
+            "stt_lines": lines,
+            "transcript": transcript,
+            "instruction": html.unescape(g["instruction"]) if g.get("instruction") else None,
+            "questions": [format_stt_question(qe, qn) for qe, qn in q_entries],
+        }
+        if g_pic := picture_text(g.get("imageMedia")):
+            aligned_unit["group_picture_text"] = html.unescape(g_pic)
+        units_out.append(aligned_unit)
+
+    return {
+        "total_units": len(raw_units),
+        "missing_transcript_units": missing_transcript_units,
+        "unmarked_units": unmarked_units,
+        "units": units_out,
+    }
+
+
+def cmd_listening_stt(a):
+    """Export stored Whisper STT segments aligned to Listening audio marks so
+    the agent can reconstruct missing Listening transcripts."""
+    exam = load_exam(a.exam)
+    exam_id = exam.get("id") or a.exam
+    section = next((s for s in (exam.get("sections") or [])
+                    if s.get("skill") == "listening"), None)
+    if not section:
+        sys.exit("exam has no listening section")
+    marks = data(request("GET",
+                         f"/v1/admin/exams/{exam_id}/sections/{section['id']}/audio-marks"))
+    media_id = (marks.get("mediaId") if isinstance(marks, dict) else None) or section.get("audioMediaId")
+    if not media_id:
+        sys.exit("section has no audio yet: run set-audio first")
+    stt = data(request("GET", f"/v1/admin/audio-transcriptions/{media_id}/segments"))
+    status = stt.get("status") if isinstance(stt, dict) else None
+    segments = stt.get("segments") if isinstance(stt, dict) else None
+    if status != "done" or segments is None:
+        sys.exit(
+            f"audio transcription for {media_id} is {status!r} (no segments): "
+            f"run `topik call POST /v1/admin/audio-transcriptions/{media_id}/rerun` "
+            f"or `topik transcribe-audio {exam_id} <listening.mp3>` first"
+        )
+    aligned = align_stt_units(exam, marks, segments, include_all=a.all)
+    payload = {"examId": exam_id, "sectionId": section["id"], "mediaId": media_id, **aligned}
+    out_path = Path(a.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    out({
+        "saved": a.out,
+        "mediaId": media_id,
+        "totalUnits": aligned["total_units"],
+        "missingTranscriptUnits": aligned["missing_transcript_units"],
+        "unmarkedUnits": len(aligned["unmarked_units"]),
+    })
+
+
 def cmd_audio_trim_end(a):
     section = listening_section(a.exam)
     d = data(request("PUT",
@@ -840,6 +1074,8 @@ QUESTION_TRANSLATED = {"prompt": "prompt", "passage_text": "passageText",
                        "given_sentence": "givenSentence",
                        "labeled_items": "labeledItems", "transcript": "transcript"}
 CHOICE_TYPES = ("mcq", "order", "insert")
+WRITING_TYPES = ("short_answer", "essay")
+GAP_TYPES = (*CHOICE_TYPES, *WRITING_TYPES)
 
 
 def untranslated(owner: dict, fields: dict[str, str]) -> list[str]:
@@ -875,11 +1111,14 @@ def field_texts(owner: dict, fields: dict[str, str]) -> dict:
 
 
 def exam_gaps(exam: dict) -> list[dict]:
+    """Questions still missing an explanation, a sentence/option translation,
+    or a Writing 51-54 accepted/model answer."""
     rows, checked, shown = [], set(), set()
     for section in exam["sections"]:
         for item in sorted(section["items"], key=lambda i: i["order"]):
             q = item.get("question")
-            if not q or q.get("type") not in CHOICE_TYPES:
+            qtype = q.get("type") if q else None
+            if not q or qtype not in GAP_TYPES:
                 continue
             g = q.get("group") or {}
             gid = q.get("groupId")
@@ -887,11 +1126,15 @@ def exam_gaps(exam: dict) -> list[dict]:
             if gid not in checked:
                 checked.add(gid)
                 missing += [f"group.{f}" for f in untranslated(g, GROUP_TRANSLATED)]
+            if qtype == "short_answer" and not (q.get("acceptedAnswers") or []):
+                missing.append("accepted_answers")
+            if qtype == "essay" and not (q.get("modelAnswer") or "").strip():
+                missing.append("model_answer")
             if not (q.get("explanation") or "").strip():
                 missing.append("explanation")
             missing += untranslated(q, QUESTION_TRANSLATED)
             # Options of order and insert are marks ((가)-(나), ㉠): nothing to translate.
-            if q.get("type") == "mcq" and any(
+            if qtype == "mcq" and any(
                     o.get("text") and not o.get("translation")
                     for o in q.get("options") or []):
                 missing.append("options")
@@ -899,6 +1142,7 @@ def exam_gaps(exam: dict) -> list[dict]:
                 continue
             row = {"area": AREA[section["skill"]],
                    "number": q.get("sourceNumber") or slot_number(exam, section, item),
+                   "type": qtype,
                    "question_id": q["id"], "group_id": gid,
                    "missing": missing}
             # Everything needed to write, nothing to fetch. The group's text
@@ -908,17 +1152,29 @@ def exam_gaps(exam: dict) -> list[dict]:
                 row["group"] = field_texts(g, {"instruction": "instruction", **GROUP_TRANSLATED})
                 row["group_keep"] = kept_translations(g)
             row["question"] = field_texts(q, QUESTION_TRANSLATED)
-            row["correct_option"] = q.get("correctOption")
             row["keep"] = kept_translations(q)
-            # Sent back whole: save-group replaces the four options.
-            # Unescaped: the server escapes the text it is sent.
-            row["options"] = [{"position": o["position"],
-                               "text": html.unescape(o["text"]) if o.get("text") else None,
-                               "mediaId": o.get("mediaId"),
-                               "translation": o.get("translation"),
-                               "translationSource": o.get("translationSource")}
-                              for o in sorted(q.get("options") or [],
-                                              key=lambda o: o["position"])]
+            if qtype in CHOICE_TYPES:
+                row["correct_option"] = q.get("correctOption")
+                # Sent back whole: save-group replaces the four options.
+                # Unescaped: the server escapes the text it is sent.
+                row["options"] = [{"position": o["position"],
+                                   "text": html.unescape(o["text"]) if o.get("text") else None,
+                                   "mediaId": o.get("mediaId"),
+                                   "translation": o.get("translation"),
+                                   "translationSource": o.get("translationSource")}
+                                  for o in sorted(q.get("options") or [],
+                                                  key=lambda o: o["position"])]
+            elif qtype == "short_answer":
+                accepted = q.get("acceptedAnswers") or []
+                row["blank_labels"] = (
+                    list(dict.fromkeys(a["label"] for a in accepted if a.get("label")))
+                    or ["㉠", "㉡"]
+                )
+                row["accepted_answers"] = q.get("acceptedAnswers")
+            elif qtype == "essay":
+                row["char_range"] = [q.get("charMin"), q.get("charMax")]
+                model_ans = (q.get("modelAnswer") or "").strip()
+                row["model_answer"] = html.unescape(q["modelAnswer"]) if model_ans else None
             rows.append(row)
     return rows
 
@@ -941,8 +1197,8 @@ def cmd_solution_check(a):
 
 
 def cmd_gaps(a):
-    """Choice questions still missing an explanation, a sentence translation
-    of a field, or an option translation (section 7 of SKILL.md)."""
+    """Choice and Writing 51-54 questions still missing an explanation, a
+    sentence/option translation, or an accepted/model answer."""
     rows = exam_gaps(load_exam(a.exam))
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -1183,6 +1439,14 @@ def main() -> None:
     add("set-audio", cmd_set_audio, "attach the listening audio", E,
         (["media"], {}))
     add("audio-marks", cmd_audio_marks, "audio marks of the listening units", E)
+    add("auto-audio-marks", cmd_auto_audio_marks,
+        "re-run automatic audio mark placement on the listening section", E)
+    add("listening-stt", cmd_listening_stt,
+        "export stored STT segments aligned to listening units missing transcripts", E,
+        (["--out"], {"default": ".upload/listening-stt.json",
+                     "help": "output JSON path (default .upload/listening-stt.json)"}),
+        (["--all"], {"action": "store_true",
+                     "help": "include units that already have a transcript"}))
     add("audio-trim-end", cmd_audio_trim_end,
         "on: each listening unit stops at its end mark; off: it plays to the next unit's start", E,
         (["state"], {"choices": ["on", "off"]}))
@@ -1210,7 +1474,7 @@ def main() -> None:
         "exam questions none of the solution JSON files covers", E,
         (["files"], {"nargs": "*", "default": [".upload/solution-*.json"],
                      "help": "file names or patterns (default .upload/solution-*.json)"}))
-    add("gaps", cmd_gaps, "questions missing an explanation or a translation", E,
+    add("gaps", cmd_gaps, "questions missing an explanation, translation, or writing answer", E,
         (["--out"], {"default": ".upload/gaps.json"}))
     add("checks", cmd_checks, "pictures, underlines and OCR flags to check on the page", E)
     add("crop-flags", cmd_crop_flags, "cut the line of every open ocr_mismatch flag", E,

@@ -1,6 +1,6 @@
 # topik-exam-upload
 
-Bộ skill để agent (Claude Code, Codex) tải một đề luyện thi TOPIK từ thư mục PDF và MP3 lên web luyện thi TOPIK qua API. Agent đưa đủ file lên, kiểm chữ trong ảnh và gạch chân, xử lý cờ, duyệt nhóm. **Người xuất bản đề.**
+Bộ 3 skill để agent (Claude Code, Codex, Antigravity / `agy`) tải một đề luyện thi TOPIK từ thư mục PDF và MP3 lên web luyện thi TOPIK qua API và hoàn thiện trọn bước hậu kỳ (dựng lời thoại Nghe từ STT, bổ sung lời giải/bản dịch cho cả câu Viết 51–54, bóc từ và rà lọc bộ từ nháp). **Người xuất bản đề và bộ từ.**
 
 ## Cài
 
@@ -10,7 +10,7 @@ Bộ skill để agent (Claude Code, Codex) tải một đề luyện thi TOPIK 
 iex ((irm https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.ps1) -replace '^\uFEFF')
 ```
 
-Trong repo thì bấm đúp `install.cmd`. Script hỏi cài cho Claude Code, Codex hay cả hai, chép skill, rồi hỏi môi trường mặc định và token của từng môi trường, lưu thành biến môi trường của tài khoản (còn sau khi khởi động lại). Chạy lại script để thêm hay đổi token: Enter để giữ token cũ. Xong thì mở lại terminal và ứng dụng agent.
+Trong repo thì bấm đúp `install.cmd`. Script hỏi cài cho Claude Code (`claude`), Codex (`codex`), Antigravity (`agy`), Claude + Codex (`both`) hay tất cả (`all`), chép đủ 3 skill, rồi hỏi môi trường mặc định và token của từng môi trường, lưu thành biến môi trường của tài khoản (còn sau khi khởi động lại). Chạy lại script để thêm hay đổi token: Enter để giữ token cũ. Xong thì mở lại terminal và ứng dụng agent.
 
 **macOS, Linux:** chạy một lệnh, không cần tải repo:
 
@@ -18,15 +18,17 @@ Trong repo thì bấm đúp `install.cmd`. Script hỏi cài cho Claude Code, Co
 bash <(curl -fsSL https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.sh)
 ```
 
-Trong repo thì chạy `bash install.sh`. Script làm như bản Windows; biến lưu ở `~/.config/topik/agent.env` (quyền 600), nạp từ `~/.zshenv` (và `~/.bashrc` nếu có). Xong thì mở terminal mới.
+Trong repo thì chạy `bash install.sh [claude|codex|agy|both|all]`. Script làm như bản Windows; biến lưu ở `~/.config/topik/agent.env` (quyền 600), nạp từ `~/.zshenv` (và `~/.bashrc` nếu có). Xong thì mở terminal mới.
 
-**Cài tay:** chép thư mục skill vào nơi agent đọc skill:
+**Cài tay:** chép 3 thư mục skill vào nơi agent đọc skill:
 
 ```bash
 # Claude Code
-cp -R skills/topik-exam-upload ~/.claude/skills/
+cp -R skills/topik-exam-upload skills/topik-vocab-extraction skills/topik-exam-postprocess ~/.claude/skills/
 # Codex (và agent khác đọc ~/.agents/skills)
-cp -R skills/topik-exam-upload ~/.agents/skills/
+cp -R skills/topik-exam-upload skills/topik-vocab-extraction skills/topik-exam-postprocess ~/.agents/skills/
+# Antigravity / agy CLI
+cp -R skills/topik-exam-upload skills/topik-vocab-extraction skills/topik-exam-postprocess ~/.gemini/config/skills/
 ```
 
 Cần Python 3.10 trở lên. Script chỉ dùng thư viện chuẩn.
@@ -76,7 +78,9 @@ Nói với agent, ví dụ: "Tải đề trong thư mục `~/Đề/hot-topik-202
 
 ## Thư mục
 
-- `skills/topik-exam-upload/SKILL.md`: quy trình.
+- `skills/topik-exam-upload/SKILL.md`: quy trình tải đề từ PDF và MP3.
+- `skills/topik-vocab-extraction/SKILL.md`: bóc từ vựng của đề sau khi tải và lọc bộ từ nháp (`scripts/topik_vocab.py`).
+- `skills/topik-exam-postprocess/SKILL.md`: quy trình hậu kỳ trọn gói cho đề đã có trên server (dựng `transcript` Nghe từ STT, điền `gaps` 51–54, bóc từ, rà lọc bộ từ nháp).
 - `skills/topik-exam-upload/reference/`: route API, mẫu nhật ký.
 - `skills/topik-exam-upload/scripts/topik.py`: client dòng lệnh của API.
 - `tests/`: kịch bản thử skill với agent.
