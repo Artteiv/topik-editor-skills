@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cài skill topik-exam-upload trên macOS (hoặc Linux) và lưu môi trường mặc định (TOPIK_ENV),
+# Cài skill topik-exam-upload và topik-vocab-extraction trên macOS (hoặc Linux) và lưu môi trường mặc định (TOPIK_ENV),
 # token từng môi trường (TOPIK_API_TOKEN_LOCAL, _DEV, _PRODUCTION) vào ~/.config/topik/agent.env (quyền 600), nạp từ ~/.zshenv (mọi lần chạy zsh, kể cả agent chạy zsh -lc).
 # Địa chỉ API không cần đặt: skill đọc ở /api-config.json của web.
 # Chạy trong repo: bash install.sh [claude|codex|both] [--update]
@@ -49,11 +49,14 @@ case $agent in
   *) echo "Lựa chọn không hợp lệ." >&2; exit 1 ;;
 esac
 
+# topik-vocab-extraction dùng môi trường, token của topik-exam-upload: cài cạnh nhau.
 for dir in "${targets[@]}"; do
   mkdir -p "$dir"
-  rm -rf "$dir/topik-exam-upload"  # thay bản cũ bằng bản mới
-  cp -R "$skill" "$dir/"
-  echo "Đã chép skill vào $dir/topik-exam-upload"
+  for name in topik-exam-upload topik-vocab-extraction; do
+    rm -rf "${dir:?}/$name"  # thay bản cũ bằng bản mới
+    cp -R "$(dirname "$skill")/$name" "$dir/"
+    echo "Đã chép skill vào $dir/$name"
+  done
 done
 
 env_file="$HOME/.config/topik/agent.env"

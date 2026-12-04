@@ -24,9 +24,9 @@ Trong repo thì chạy `bash install.sh`. Script làm như bản Windows; biến
 
 ```bash
 # Claude Code
-cp -R skills/topik-exam-upload ~/.claude/skills/
+cp -R skills/topik-exam-upload skills/topik-vocab-extraction ~/.claude/skills/
 # Codex (và agent khác đọc ~/.agents/skills)
-cp -R skills/topik-exam-upload ~/.agents/skills/
+cp -R skills/topik-exam-upload skills/topik-vocab-extraction ~/.agents/skills/
 ```
 
 Cần Python 3.10 trở lên. Script chỉ dùng thư viện chuẩn.
@@ -77,6 +77,7 @@ Nói với agent, ví dụ: "Tải đề trong thư mục `~/Đề/hot-topik-202
 ## Thư mục
 
 - `skills/topik-exam-upload/SKILL.md`: quy trình.
+- `skills/topik-vocab-extraction/SKILL.md`: bóc từ vựng của đề sau khi tải (agent gắn nhãn từ, server tra kho và ghi). Script dùng môi trường, token của skill tải đề, nên hai skill cài cạnh nhau.
 - `skills/topik-exam-upload/reference/`: route API, mẫu nhật ký.
 - `skills/topik-exam-upload/scripts/topik.py`: client dòng lệnh của API.
 - `tests/`: kịch bản thử skill với agent.

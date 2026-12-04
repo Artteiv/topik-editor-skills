@@ -1,4 +1,4 @@
-﻿# Cài skill topik-exam-upload trên Windows và lưu môi trường mặc định (TOPIK_ENV), token từng
+﻿# Cài skill topik-exam-upload và topik-vocab-extraction trên Windows và lưu môi trường mặc định (TOPIK_ENV), token từng
 # môi trường (TOPIK_API_TOKEN_LOCAL, _DEV, _PRODUCTION) vào biến môi trường của tài khoản người dùng (còn nguyên sau khi khởi động lại).
 # Địa chỉ API không cần đặt: skill đọc ở /api-config.json của web.
 # Chạy từ GitHub (trong PowerShell): iex ((irm https://raw.githubusercontent.com/Artteiv/topik-editor-skills/main/install.ps1) -replace '^\uFEFF')
@@ -43,12 +43,15 @@ $targets = @()
 if ($Agent -in 'claude', 'both') { $targets += Join-Path $HOME '.claude\skills' }
 if ($Agent -in 'codex', 'both') { $targets += Join-Path $HOME '.agents\skills' }
 
+# topik-vocab-extraction dùng môi trường, token của topik-exam-upload: cài cạnh nhau.
 foreach ($dir in $targets) {
-    $dest = Join-Path $dir 'topik-exam-upload'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }  # thay bản cũ bằng bản mới
-    Copy-Item -Recurse $skill $dest
-    Write-Host "Đã chép skill vào $dest"
+    foreach ($name in 'topik-exam-upload', 'topik-vocab-extraction') {
+        $dest = Join-Path $dir $name
+        if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }  # thay bản cũ bằng bản mới
+        Copy-Item -Recurse (Join-Path (Split-Path $skill) $name) $dest
+        Write-Host "Đã chép skill vào $dest"
+    }
 }
 
 $envs = 'local', 'dev', 'production'
