@@ -942,10 +942,13 @@ def cmd_transcribe_audio(a):
     heard = subprocess.run([python, "-c", WHISPER_CODE, str(pcm), WHISPER_MODEL],
                            stdout=subprocess.PIPE, check=True)
     segments = json.loads(heard.stdout)
+    pcm.unlink()
+    if not segments:
+        sys.exit("Whisper heard nothing in the file: check it is the listening audio; "
+                 "nothing was sent")
     payload = whisper_payload(segments)
     (Path(a.work) / "whisper.json").write_text(
         json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
-    pcm.unlink()
 
     stored = data(request("PUT", f"/v1/admin/audio-transcriptions/{media_id}", payload))
     placed = data(request("POST",

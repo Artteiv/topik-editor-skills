@@ -85,7 +85,7 @@ Server không nghe được audio (`topik call GET /v1/admin/audio-transcription
 topik transcribe-audio <exam> .upload/listening.mp3   # đúng file đã upload làm audio phần Nghe
 ```
 
-**Cắt đuôi.** Phần Nghe tạo mới mặc định không cắt đuôi: mỗi câu, nhóm phát tới mốc đầu của câu, nhóm kế, nên câu đọc hai lần (TOPIK I) không mất lần sau. Chỉ bật khi người dùng yêu cầu: `topik audio-trim-end <exam> on` (tắt: `off`). Mốc cuối chỉ được giữ lúc server đặt mốc khi đang bật, nên bật **trước** `set-audio-marks` hay `transcribe-audio`. Bật sau thì mốc cuối không tự có lại (lúc tắt, server đã ghi mốc cuối bằng mốc đầu của câu kế): ghi vào báo cáo để admin đặt lại trên màn mốc audio. Tắt cũng làm mất mốc cuối đã có. `topik audio-marks <exam>` cho biết trạng thái ở `audioTrimEnd`.
+**Cắt đuôi.** Phần Nghe tạo mới mặc định không cắt đuôi: mỗi câu, nhóm phát tới mốc đầu của câu, nhóm kế, nên câu đọc hai lần (TOPIK I) không mất lần sau. Chỉ bật khi người dùng yêu cầu: `topik audio-trim-end <exam> on` (tắt: `off`). Server luôn giữ mốc cuối (máy đặt hay admin đặt), kể cả khi đang tắt: bật hay tắt lúc nào cũng được, bật lại thì dùng lại ngay, không cần đặt lại mốc. `topik audio-marks <exam>` cho biết trạng thái ở `audioTrimEnd`.
 
 Đọc `.upload/formats/booklet.prompt.md`, `boxes.prompt.md`, `solution.prompt.md` (và `answer_key`, `script` nếu đáp án, lời thoại là file riêng). Đó là đúng hướng dẫn web đưa cho Gemini: làm theo, kể cả chép chữ đúng như in, `<u>…</u>` cho gạch chân, không tự suy đáp án. JSON phải khớp `*.schema.json` cùng thư mục.
 
