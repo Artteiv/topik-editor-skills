@@ -8,12 +8,15 @@ client of the topik-exam-upload skill (installed beside this one).
 Work files go to .topik-vocab/<examId>/ in the current folder, so a batch cut
 off half way is taken up again with the same commands.
 
-  start  <examId>              open an agent run
-  batch  <examId> [--limit N]  take the next units, print their text (pass 1)
-  resolve <examId> <pass1.txt> look the lemmas up, print what to decide (pass 2)
-  submit <examId> <pass2.txt>  send the batch
-  finish <examId>              pick the words into the exam's draft set
-  status <examId>              the run and the units left
+  start   <examId>                       open an agent run
+  batch   <examId> [--limit N]           take the next units, print their text (pass 1)
+  resolve <examId> <pass1.txt>           look the lemmas up, print what to decide (pass 2)
+  submit  <examId> <pass2.txt>           send the batch
+  finish  <examId>                       pick the words into the exam's draft set
+  status  <examId>                       the run and the units left
+  review  <examId>                       inspect picked words (p1..pN) & candidates (c1..cM)
+  drop    <examId> <target> [<target>…]  remove unworthy words from the draft set
+  add     <examId> [<target>…] [--file]  add missed words/phrases into the draft set
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ SKIP_POS = {"particle", "ending", "proper_noun", "number"}
 # Store parts of speech the tagging calls otherwise.
 STORE_POS = {"dependent_noun": "noun", "numeral": "noun"}
 CODE = re.compile(r"^w(\d+)(?:s(\d+))?$")
+UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 
 # ---------------------------------------------------------------- pure steps
@@ -182,6 +186,236 @@ def render_pass2(rows: list[dict], lookups: dict, plan: dict, labels: dict) -> s
     return "\n".join(out)
 
 
+def index_review(review_data: dict) -> dict:
+    """Validate `vocab-review` payload and assign short codes `p1..pN` (picked)
+    and `c1..cM` (non-excluded candidates outside the set, sorted by score desc
+    then first unit order)."""
+    set_id = review_data.get("setId")
+    if not set_id:
+        raise ValueError("exam has no vocab set yet: run `finish` first")
+    units = review_data.get("units") or []
+    unextracted = [
+        u.get("label") or u.get("questionId") or u.get("groupId") or f"U{idx + 1}"
+        for idx, u in enumerate(units)
+        if u.get("hasText") and not u.get("extracted")
+    ]
+    if unextracted:
+        raise ValueError(
+            f"exam still has {len(unextracted)} unextracted unit(s): "
+            + ", ".join(str(x) for x in unextracted)
+        )
+
+    grouped: dict[str, dict] = {}
+    first_order: dict[str, int] = {}
+    for unit_idx, u in enumerate(units):
+        label = u.get("label") or f"U{unit_idx + 1}"
+        for w in u.get("words") or []:
+            wid = w["wordId"]
+            if wid not in grouped:
+                first_order[wid] = unit_idx
+                grouped[wid] = {
+                    "wordId": wid,
+                    "senseId": w.get("senseId"),
+                    "term": w["term"],
+                    "homonymNo": w.get("homonymNo") or 0,
+                    "partOfSpeech": w.get("partOfSpeech"),
+                    "meaning": w.get("meaning") or "",
+                    "forms": list(w.get("forms") or []),
+                    "aiSuggested": bool(w.get("aiSuggested")),
+                    "isKeyword": bool(w.get("isKeyword")),
+                    "grade": w.get("grade"),
+                    "level": w.get("level"),
+                    "examCount": w.get("examCount") or 0,
+                    "score": w.get("score") or 0,
+                    "excluded": w.get("excluded"),
+                    "inSet": bool(w.get("inSet")),
+                    "units": [label],
+                }
+            else:
+                cur = grouped[wid]
+                if label not in cur["units"]:
+                    cur["units"].append(label)
+                for f in w.get("forms") or []:
+                    if f not in cur["forms"]:
+                        cur["forms"].append(f)
+                cur["score"] = max(cur["score"], w.get("score") or 0)
+                cur["isKeyword"] = cur["isKeyword"] or bool(w.get("isKeyword"))
+                cur["inSet"] = cur["inSet"] or bool(w.get("inSet"))
+                if w.get("excluded") is None:
+                    cur["excluded"] = None
+                if cur["senseId"] is None and w.get("senseId"):
+                    cur["senseId"] = w["senseId"]
+                    cur["meaning"] = w.get("meaning") or cur["meaning"]
+
+    picked_raw = [
+        w for w in sorted(grouped.values(), key=lambda x: first_order[x["wordId"]])
+        if w["inSet"]
+    ]
+    cands_raw = [
+        w for w in sorted(
+            grouped.values(),
+            key=lambda x: (-x["score"], first_order[x["wordId"]]),
+        )
+        if not w["inSet"] and w["excluded"] is None
+    ]
+    picked = [{"code": f"p{i}", **w} for i, w in enumerate(picked_raw, 1)]
+    cands = [{"code": f"c{i}", **w} for i, w in enumerate(cands_raw, 1)]
+    return {
+        "examId": review_data.get("examId"),
+        "examType": review_data.get("examType"),
+        "setId": set_id,
+        "setStatus": review_data.get("setStatus"),
+        "picked": picked,
+        "candidates": cands,
+    }
+
+
+def _word_meta(w: dict, include_score: bool = False) -> str:
+    tags = []
+    if w.get("partOfSpeech"):
+        tags.append(str(w["partOfSpeech"]))
+    rank = "/".join(
+        part for part in (
+            f"L{w['level']}" if w.get("level") is not None else "",
+            str(w["grade"]) if w.get("grade") else "",
+        ) if part
+    )
+    if rank:
+        tags.append(rank)
+    if w.get("isKeyword"):
+        tags.append("kw")
+    if w.get("aiSuggested"):
+        tags.append("ai")
+    if include_score:
+        tags.append(f"score={w.get('score')}")
+    return ", ".join(tags)
+
+
+def render_review(indexed: dict) -> str:
+    """Format `Picked (p1..pN)` and `Candidates (c1..cM)` for single-pass agent review."""
+    status = indexed.get("setStatus")
+    lines = [
+        f"# Exam {indexed.get('examId')} ({indexed.get('examType')}) — "
+        f"set {indexed.get('setId')} [{status}]"
+    ]
+    if status != "draft":
+        lines.append(f"# WARNING: set status is {status!r} (read-only: drop/add will be refused)")
+    lines.append("")
+
+    picked = indexed.get("picked") or []
+    lines.append(f"### Picked ({len(picked)})")
+    for w in picked:
+        meta = _word_meta(w)
+        where = ", ".join(w.get("units") or [])
+        lines.append(
+            f"{w['code']} {w['term']}#{w.get('homonymNo') or 0} [{meta}]: "
+            f"{w.get('meaning') or ''} — {where}"
+        )
+    lines.append("")
+
+    cands = indexed.get("candidates") or []
+    lines.append(f"### Candidates ({len(cands)})")
+    for w in cands:
+        meta = _word_meta(w, include_score=True)
+        where = ", ".join(w.get("units") or [])
+        lines.append(
+            f"{w['code']} {w['term']}#{w.get('homonymNo') or 0} [{meta}]: "
+            f"{w.get('meaning') or ''} — {where}"
+        )
+    return "\n".join(lines)
+
+
+def _assert_draft_set(indexed: dict) -> None:
+    status = indexed.get("setStatus")
+    if status != "draft":
+        raise ValueError(
+            f"vocab set {indexed.get('setId')} has status {status!r}: "
+            "only a 'draft' set can be modified"
+        )
+
+
+def resolve_drop_targets(indexed: dict, targets: list[str]) -> list[dict]:
+    """Resolve `pN` codes or raw `wordId` UUIDs into `{wordId, term}` entries."""
+    _assert_draft_set(indexed)
+    if not targets:
+        raise ValueError("give at least one target to drop")
+    by_code = {p["code"]: p for p in indexed.get("picked") or []}
+    by_id = {p["wordId"]: p for p in indexed.get("picked") or []}
+    resolved: list[dict] = []
+    seen: set[str] = set()
+    for raw in targets:
+        t = raw.strip()
+        if t in by_code:
+            entry = {"wordId": by_code[t]["wordId"], "term": by_code[t]["term"]}
+        elif t in by_id:
+            entry = {"wordId": by_id[t]["wordId"], "term": by_id[t]["term"]}
+        elif UUID_RE.match(t):
+            entry = {"wordId": t, "term": t}
+        else:
+            raise ValueError(
+                f"unknown drop target {t!r}: expected p1..p{len(by_code)} or a wordId UUID"
+            )
+        if entry["wordId"] not in seen:
+            seen.add(entry["wordId"])
+            resolved.append(entry)
+    return resolved
+
+
+def resolve_add_targets(
+    indexed: dict,
+    targets: list[str],
+    extra_items: list[dict] | None = None,
+) -> list[dict]:
+    """Resolve `cN` candidate codes and `--file` items for `POST .../words/bulk`."""
+    _assert_draft_set(indexed)
+    by_code = {c["code"]: c for c in indexed.get("candidates") or []}
+    items: list[dict] = []
+    for raw in targets:
+        t = raw.strip()
+        if t not in by_code:
+            raise ValueError(
+                f"unknown candidate code {t!r}: expected c1..c{len(by_code)}"
+            )
+        c = by_code[t]
+        item: dict = {"term": c["term"], "wordId": c["wordId"]}
+        if c.get("senseId"):
+            item["senseId"] = c["senseId"]
+        items.append(item)
+    for extra in extra_items or []:
+        if not isinstance(extra, dict) or not (extra.get("term") or "").strip():
+            raise ValueError("each item in --file must be an object with a non-empty 'term'")
+        items.append(dict(extra))
+    if not items:
+        raise ValueError("give at least one candidate code or --file item to add")
+    return items
+
+
+def format_bulk_failures(results: list[dict]) -> list[str]:
+    """Format `conflict` (with homonym/sense candidates) and `invalid` items
+    from `POST /v1/admin/vocab-sets/:id/words/bulk`."""
+    messages: list[str] = []
+    for r in results or []:
+        status = r.get("status")
+        if status == "conflict":
+            cand_lines = []
+            for c in r.get("candidates") or []:
+                senses = "; ".join(
+                    f"{s['id']}: {s.get('meaning') or ''}"
+                    for s in (c.get("senses") or [])
+                ) or "(no senses)"
+                cand_lines.append(
+                    f"  wordId={c['id']} {c.get('term')}#{c.get('homonymNo') or 0} "
+                    f"[{c.get('partOfSpeech') or '?'}] -> {senses}"
+                )
+            detail = "\n".join(cand_lines) or "  (no candidate details)"
+            messages.append(
+                f"{r.get('term')}: conflict — retry via --file with exact wordId + senseId:\n{detail}"
+            )
+        elif status == "invalid":
+            messages.append(f"{r.get('term')}: invalid ({r.get('error') or 'unknown error'})")
+    return messages
+
+
 # ---------------------------------------------------------------- commands
 
 def api():
@@ -297,6 +531,70 @@ def cmd_status(a):
     t.out({"run": latest.get("job"), "unitsLeft": left})
 
 
+def load_indexed_review(exam_id: str, refresh: bool = False) -> dict:
+    path = work_dir(exam_id) / "review.json"
+    if refresh or not path.exists():
+        t = api()
+        raw = t.data(t.request("GET", f"/v1/admin/exams/{exam_id}/vocab-review"))
+        write_json(path, raw)
+    else:
+        raw = read_json(path)
+    try:
+        return index_review(raw)
+    except ValueError as e:
+        sys.exit(str(e))
+
+
+def cmd_review(a):
+    indexed = load_indexed_review(a.exam, refresh=True)
+    print(render_review(indexed))
+
+
+def cmd_drop(a):
+    indexed = load_indexed_review(a.exam, refresh=False)
+    try:
+        resolved = resolve_drop_targets(indexed, a.targets)
+    except ValueError as e:
+        sys.exit(str(e))
+    t = api()
+    set_id = indexed["setId"]
+    for item in resolved:
+        t.request("DELETE", f"/v1/admin/vocab-sets/{set_id}/words/{item['wordId']}")
+    t.out({"setId": set_id, "dropped": resolved})
+
+
+def cmd_add(a):
+    indexed = load_indexed_review(a.exam, refresh=False)
+    extra_items: list[dict] = []
+    if a.file:
+        try:
+            loaded = json.loads(Path(a.file).read_text(encoding="utf-8-sig"))
+        except (OSError, json.JSONDecodeError) as e:
+            sys.exit(f"{a.file}: {e}")
+        extra_items = loaded.get("items") if isinstance(loaded, dict) else loaded
+        if not isinstance(extra_items, list):
+            sys.exit(f"{a.file}: expected a JSON list of word items or {{\"items\": [...]}}")
+    try:
+        items = resolve_add_targets(indexed, a.targets or [], extra_items)
+    except ValueError as e:
+        sys.exit(str(e))
+    t = api()
+    set_id = indexed["setId"]
+    res = t.data(t.request("POST", f"/v1/admin/vocab-sets/{set_id}/words/bulk", {"items": items}))
+    results = res.get("results") or []
+    added = [
+        {"status": r.get("status"), "term": r.get("term"), "wordId": (r.get("word") or {}).get("id")}
+        for r in results if r.get("status") in ("created", "linked")
+    ]
+    failures = format_bulk_failures(results)
+    if failures:
+        if added:
+            t.out({"setId": set_id, "added": added})
+        print("\n".join(failures), file=sys.stderr)
+        sys.exit(1)
+    t.out({"setId": set_id, "added": added})
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(required=True)
@@ -304,12 +602,21 @@ def main() -> None:
         ("start", cmd_start, []), ("finish", cmd_finish, []), ("status", cmd_status, []),
         ("batch", cmd_batch, [(["--limit"], {"type": int, "default": 35})]),
         ("resolve", cmd_resolve, [(["file"], {})]), ("submit", cmd_submit, [(["file"], {})]),
+        ("review", cmd_review, []),
+        ("drop", cmd_drop, [(["targets"], {"nargs": "+"})]),
+        ("add", cmd_add, [
+            (["targets"], {"nargs": "*"}),
+            (["--file"], {"help": "JSON file with extra items for bulk add"}),
+        ]),
     ]:
         sp = sub.add_parser(name)
         sp.add_argument("exam")
         for args, kwargs in extra:
             sp.add_argument(*args, **kwargs)
         sp.set_defaults(fn=fn)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     a = p.parse_args()
     a.fn(a)
 
