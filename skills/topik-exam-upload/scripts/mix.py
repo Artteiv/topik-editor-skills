@@ -13,7 +13,6 @@ Runs with the Python of `topik setup`.
 from __future__ import annotations
 
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -22,13 +21,11 @@ import numpy as np
 import audio_check
 import audio_place
 import exam_layout as layout
-import local_env
 import pack as packs
 from pack import Pack, PackError
 from push import Store
 
 Block = tuple[str, int, int]  # skill, first number, last number
-PAUSE_MIN = 4000  # an answering pause; those inside an instruction are 1 to 2.5 s
 
 
 def blocks(sources: list[Pack]) -> list[Block]:
@@ -167,11 +164,7 @@ def usual_points(mixed: Pack) -> list[str]:
 
 def cuts(source: Pack, listening: list[Block]) -> list[tuple[int, int]]:
     """[start, end] in ms of each block in the pack's file: the borders are
-    the middle of the last answering pause before the next block.
-
-    How long that pause is depends on the question type (12 s after one
-    question, 25 s after a pair), so it is told from the short ones around it
-    in the same gap. A pair has two: one for each of its questions."""
+    the middle of the last answering pause before the next block."""
     report = packs.read(source.audio / "report.json")
     silences = packs.read(source.audio / "heard.json")["silences"]
     marks = report["marks"]
@@ -179,15 +172,10 @@ def cuts(source: Pack, listening: list[Block]) -> list[tuple[int, int]]:
     for (_, _, last), (_, first, _) in zip(listening, listening[1:]):
         before = next(m for m in marks if m["to"] == last)
         after = next(m for m in marks if m["from"] == first)
-        gap = [(a, b) for a, b in silences
-               if before["endMs"] is not None and a >= before["endMs"] - 1500
-               and b <= after["startMs"] + 1000]
-        longest = max((b - a for a, b in gap), default=0)
-        if longest < PAUSE_MIN:
-            raise PackError(f"{source.title}: no answering pause between questions {last} and "
-                            f"{first}, the listening file cannot be cut there")
-        a, b = [(a, b) for a, b in gap if b - a >= 0.6 * longest][-1]
-        borders.append((a + b) // 2)
+        try:
+            borders.append(sum(audio_check.pause_between(silences, before, after)) // 2)
+        except PackError as e:
+            raise PackError(f"{source.title}: {e}") from None
     borders.append(report["durationMs"])
     return list(zip(borders, borders[1:]))
 
@@ -198,24 +186,18 @@ def recording(source: Pack) -> np.ndarray:
     original = Path(report["source"])
     if not original.exists():
         raise PackError(f"{source.title}: its original recording is needed: {original}")
-    files = audio_check.source_files(original)
-    if audio_check.digest(files) != report["sourceId"]:
+    if audio_check.digest(audio_check.source_files(original)) != report["sourceId"]:
         raise PackError(f"{original} changed since it was checked: run `topik audio` again")
-    samples = np.concatenate([audio_check.decode(f, audio_check.MP3_RATE) for f in files])
+    samples = audio_check.original(original)
+    if report.get("spans"):
+        samples = audio_check.take(samples, report["spans"])
     return audio_check.amplify(samples, report["gainDb"])
 
 
 def join_recording(plan: list[tuple[Block, Pack]], recordings: dict[Pack, np.ndarray],
                    spans: dict[Pack, dict[Block, tuple[int, int]]], target: Path) -> None:
-    rate = audio_check.MP3_RATE
-    parts = []
-    for block, source in plan:
-        low, high = spans[source][block]
-        parts.append(recordings[source][low * rate // 1000:high * rate // 1000])
-    target.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([local_env.ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", "-f", "s16le",
-                    "-ar", str(rate), "-ac", "1", "-i", "pipe:0", str(target)],
-                   input=np.concatenate(parts).tobytes(), check=True)
+    audio_check.save_lossless(np.concatenate(
+        [audio_check.take(recordings[source], [spans[source][block]]) for block, source in plan]), target)
 
 
 # ---------------------------------------------------------------- all of them

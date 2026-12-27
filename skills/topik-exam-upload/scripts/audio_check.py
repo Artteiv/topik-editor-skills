@@ -13,6 +13,9 @@ is not whole. All of it runs on this machine, before anything is sent.
    listen  every question found, some marks a person should hear
    stop    a question missing or out of order, wrong length, broken file
 
+For some of the question types (a practice set) a whole listening part is cut
+at the answering pauses to those questions, and the cut goes through 2 to 5.
+
 Runs with the Python of `topik setup`.
 """
 
@@ -22,6 +25,7 @@ import functools
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -32,7 +36,7 @@ import numpy as np
 import audio_place
 import exam_layout as layout
 import local_env
-from pack import PackError, write
+from pack import PackError, listening_units, write
 
 AUDIO_EXTS = {".mp3", ".wav", ".wma", ".m4a", ".aac", ".ogg", ".flac"}
 MP3_RATE = 44100
@@ -47,6 +51,11 @@ MINUTES = {"topik_1": (35, 50), "topik_2": (50, 75)}
 # A length the file states and does not hold: cut off while downloading.
 # Files without a proper header state one up to 5 s too long.
 CUT_OFF_SECONDS = 10
+PAUSE_MIN = 4000  # an answering pause; those inside an instruction are 1 to 2.5 s
+# A file with this many other questions is a whole listening part; fewer are
+# words of a dialogue that sound like a number ("3번 출구").
+OTHERS_MIN = 5
+RUN_IN = 1000  # quiet left before the first sound of a cut stretch
 PROVIDER = "local"
 
 
@@ -241,6 +250,70 @@ def prepare(source: Path, work: Path, listen=whisper) -> dict:
     return kept
 
 
+# ---------------------------------------------------------------- cutting
+
+def pause_between(silences: list[list[int]], before: dict, after: dict) -> tuple[int, int]:
+    """[start, end] of the last answering pause between two units: the file
+    is cut there.
+
+    How long that pause is depends on the question type (12 s after one
+    question, 25 s after a pair), so it is told from the short ones around it
+    in the same gap. A pair has two: one for each of its questions."""
+    start = before["startMs"] if before["endMs"] is None else before["endMs"] - 1500
+    gap = [(a, b) for a, b in silences if a >= start and b <= after["startMs"] + 1000]
+    longest = max((b - a for a, b in gap), default=0)
+    if longest < PAUSE_MIN:
+        raise PackError(f"no answering pause between questions {before['to']} and "
+                        f"{after['from']}, the listening file cannot be cut there")
+    return [(a, b) for a, b in gap if b - a >= 0.6 * longest][-1]
+
+
+def take(samples: np.ndarray, spans: list) -> np.ndarray:
+    """The [start, end] stretches (ms) of a recording, joined."""
+    return np.concatenate([samples[low * MP3_RATE // 1000:high * MP3_RATE // 1000]
+                           for low, high in spans])
+
+
+def save_lossless(samples: np.ndarray, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([local_env.ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", "-f", "s16le",
+                    "-ar", str(MP3_RATE), "-ac", "1", "-i", "pipe:0", str(target)],
+                   input=samples.tobytes(), check=True)
+
+
+def original(source: Path) -> np.ndarray:
+    return np.concatenate([decode(f, MP3_RATE) for f in source_files(source)])
+
+
+def neighbours(kept: dict, exam_type: str, units: list[dict]) -> list[dict]:
+    """The units of the other questions, when the file is a whole listening
+    part; none for a file cut to the wanted questions already."""
+    wanted = audio_place.unit_numbers(units)
+    everything = list(layout.numbers(exam_type, "listening"))
+    segments = audio_place.to_segments(kept["transcription"]["words"],
+                                       kept["transcription"]["segments"], kept["silences"])
+    read = audio_place.assign_numbers(audio_place.events(segments)[0], everything)
+    others = [n for n in everything if n in read and n not in wanted]
+    return listening_units(exam_type, others, {}) if len(others) >= OTHERS_MIN else []
+
+
+def wanted_spans(marks: list[dict], wanted: set[int], silences: list[list[int]],
+                 duration: int) -> list[list[int]]:
+    """[start, end] in ms of each run of wanted units in a whole part, the
+    answering pause after its last question whole."""
+    found = [m for m in marks if m["startMs"] is not None]
+    spans = []
+    for i, m in enumerate(found):
+        if m["from"] not in wanted:
+            continue
+        if not (spans and found[i - 1]["from"] in wanted):
+            low = max(0, pause_between(silences, found[i - 1], m)[1] - RUN_IN) if i else 0
+            spans.append([low, duration])
+        if i + 1 < len(found) and found[i + 1]["from"] not in wanted:
+            spans[-1][1] = pause_between(silences, m, found[i + 1])[1]
+    return spans
+
+
 # ---------------------------------------------------------------- the questions
 
 def find_marks(transcription: dict, silences: list[list[int]], units: list[dict]) -> list[dict]:
@@ -322,20 +395,60 @@ def missing(marks: list[dict], transcription: dict, silences: list[list[int]]) -
     return lines
 
 
+def place_all(kept: dict, folder: Path, units: list[dict], listen=whisper) -> list[dict]:
+    """The marks of the file in `folder`, what was heard again kept there."""
+    samples = functools.cache(lambda: decode(folder / "listening.mp3", HEAR_RATE))
+    marks = settle(kept, samples, units, listen)
+    write(folder / "heard.json", kept)
+    return marks
+
+
+def own_part(source: Path, exam_type: str, units: list[dict], work: Path,
+             listen=whisper) -> tuple[dict, list[dict], list[list[int]] | None, str]:
+    """For some of the question types: (what was heard, marks, spans, id of the
+    source) of the file left in `work`. A whole listening part, heard in
+    `work`/whole, is cut to the wanted questions, and the cut is heard on its
+    own; a file that holds only them is taken as it is (spans None). So is a
+    part that lacks one of them: the marks then say which."""
+    wanted = set(audio_place.unit_numbers(units))
+    whole = work / "whole"
+    kept = prepare(source, whole, listen)
+    others = neighbours(kept, exam_type, units)
+    every = sorted([*units, *others], key=lambda u: u["from"])
+    own = lambda marks: [m for m in marks if m["from"] in wanted]
+    found = find_marks(kept["transcription"], kept["silences"], every)
+    if not others or doubts(own(found))[0]:
+        found = place_all(kept, whole, every, listen)
+    if not others or doubts(own(found))[0]:
+        for name in ("listening.mp3", "heard.json"):
+            shutil.copy2(whole / name, work / name)
+        return kept, own(found), None, kept["source"]
+    spans = wanted_spans(found, wanted, kept["silences"], kept["durationMs"])
+    cut = whole / "cut.flac"
+    save_lossless(take(original(source), spans), cut)
+    part = prepare(cut, work, listen)
+    cut.unlink()
+    return part, place_all(part, work, units, listen), spans, kept["source"]
+
+
 def check_audio(source: Path, exam_type: str, units: list[dict], work: Path,
                 allow_length: str | None = None, listen=whisper) -> dict:
-    """The report, also left in `work`/report.json."""
-    kept = prepare(source, work, listen)
-    samples = functools.cache(lambda: decode(work / "listening.mp3", HEAR_RATE))
-    marks = settle(kept, samples, units, listen)
-    write(work / "heard.json", kept)
+    """The report, also left in `work`/report.json. For some of the question
+    types, only their part of the file is kept: `spans` says which."""
+    numbers = audio_place.unit_numbers(units)
+    complete = numbers == list(layout.numbers(exam_type, "listening"))
+    if complete:
+        kept, spans = prepare(source, work, listen), None
+        marks = place_all(kept, work, units, listen)
+        source_id = kept["source"]
+    else:
+        kept, marks, spans, source_id = own_part(source, exam_type, units, work, listen)
 
     problems = missing(marks, kept["transcription"], kept["silences"])
     minutes = kept["durationMs"] / 60000
     low, high = MINUTES[exam_type]
-    numbers = audio_place.unit_numbers(units)
     # Only a whole listening part has a known length.
-    if numbers == list(layout.numbers(exam_type, "listening")) and not low <= minutes <= high:
+    if complete and not low <= minutes <= high:
         line = (f"{clock(minutes * 60)} long, a {exam_type} listening part is "
                 f"{low} to {high} minutes")
         if allow_length:
@@ -347,7 +460,7 @@ def check_audio(source: Path, exam_type: str, units: list[dict], work: Path,
     else:
         verdict = "pass" if all(m["checked"] for m in marks) else "listen"
     report = {"verdict": verdict, "type": exam_type, "questions": layout.spans(numbers),
-              "source": str(source.resolve()), "sourceId": kept["source"],
+              "source": str(source.resolve()), "sourceId": source_id, "spans": spans,
               "problems": problems, "file": str(work / "listening.mp3"), "sha256": kept["sha256"],
               "size": kept["size"], "durationMs": kept["durationMs"], "gainDb": kept["gainDb"],
               "allowLength": allow_length, "marks": marks}

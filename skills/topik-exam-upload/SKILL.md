@@ -133,7 +133,7 @@ Gói nằm ở `.upload/pack/`. `error` là chưa gửi được: thiếu câu, 
 
 Người dùng chỉ muốn đưa một phần đề vào kho thì tải **bộ câu luyện**: người học không thấy nó như một đề thi, câu của nó nằm trong phần luyện theo dạng. Đơn vị nhỏ nhất là **đủ mọi câu của một dạng**, ví dụ Nghe II 1–3, Đọc II 19–20.
 
-Làm như trên, khác ba chỗ: chỉ đọc các trang của dạng đó; `topik pack` thêm `--partial` (thiếu câu của một dạng thì báo `missing`); file nghe được là cả phần Nghe hay chỉ đoạn của mấy câu đó, `--booklet` cho `topik audio` biết cần tìm câu nào. Có sẵn file nghe cả phần thì cứ đưa cả file.
+Làm như trên, khác ba chỗ: chỉ đọc các trang của dạng đó; `topik pack` thêm `--partial` (thiếu câu của một dạng thì báo `missing`); file nghe được là cả phần Nghe hay chỉ đoạn của mấy câu đó, `--booklet` cho `topik audio` biết cần tìm câu nào. Có sẵn file nghe cả phần thì đưa cả file: lệnh nghe hết rồi tự cắt lấy đoạn của các câu đó (`spans` trong kết quả), chỉ đoạn cắt được gửi lên.
 
 ### Trộn đề
 

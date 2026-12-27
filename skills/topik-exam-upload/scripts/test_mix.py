@@ -199,6 +199,17 @@ class MixTests(unittest.TestCase):
                    pack.booklets, {**pack.files, "script": script}, {}, folder.parent / "audio")
         return folder, tape
 
+    def test_the_recording_of_a_pack_cut_from_a_whole_part(self):
+        tape = Recording(2.0, *single(1), *single(2))
+        original = self.root / "whole.flac"
+        audio_check.save_lossless(tape.samples, original)
+        folder = self.root / "audio"
+        folder.mkdir()
+        packs.write(folder / "report.json", {
+            "source": str(original), "sourceId": audio_check.digest([original]), "gainDb": 0.0,
+            "spans": [[1000, 3000], [5000, 6000]]})
+        self.assertEqual(len(mix.recording(mock.Mock(audio=folder, title="A"))), 3 * RATE)
+
     def test_listening_files(self):
         folders, tapes = zip(self.spoken_exam("A", 0), self.spoken_exam("B", 1))
         spans = [mix.cuts(packs.Pack(f), [("listening", *run) for run in self.RUNS]) for f in folders]

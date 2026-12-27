@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 try:
@@ -99,6 +100,72 @@ class AudioCheckTests(unittest.TestCase):
         recording = Recording(2.0, *pair(21), *pair(23))
         report = self.check(recording, [(21, 22), (23, 24)])
         self.assertEqual((report["verdict"], report["questions"]), ("pass", "21-24"))
+
+    def whole(self):
+        """A listening part: singles 1-20, then pairs."""
+        parts = [("한국어능력시험 듣기", 2.0), 1.2]
+        for n in range(1, 21):
+            parts += single(n)
+        for n in range(21, 31, 2):
+            parts += pair(n)
+        return Recording(*parts)
+
+    def check_part(self, recording, runs):
+        """The ear follows the file: once it was cut, sounds are where the cut
+        put them."""
+        cut_tape = Recording(1.0)
+        now = [recording]
+
+        def take(samples, spans, cut=audio_check.take):
+            at, cut_tape.said = 0, []
+            for low, high in spans:
+                cut_tape.said += [(text, a + (at - low) / 1000, b + (at - low) / 1000)
+                                  for text, a, b in recording.said if low <= a * 1000 < high]
+                at += high - low
+            now[0] = cut_tape
+            return cut(samples, spans)
+
+        with mock.patch("audio_check.take", take):
+            return audio_check.check_audio(
+                self.wav(recording.samples), "topik_2", units(*runs),
+                self.root / "work", listen=lambda samples, offset: now[0].ear(samples, offset))
+
+    def test_only_the_wanted_questions_are_kept_of_a_whole_part(self):
+        recording = self.whole()
+        report = self.check_part(recording, [(21, 22)])
+        self.assertEqual((report["verdict"], report["problems"]), ("pass", []))
+        at = next(start for text, start, _ in recording.said if text == "긴 이야기 21") - 3.2
+        [[low, high]] = report["spans"]
+        # From a second before its instruction to the end of the pause after "22번".
+        self.assertAlmostEqual(low, (at - 1) * 1000, delta=60)
+        self.assertAlmostEqual(high - low, (1 + 3.2 + 5 + 2 + 0.8 + PAUSE + 0.8 + PAUSE) * 1000, delta=120)
+        self.assertAlmostEqual(report["durationMs"], high - low, delta=60)
+        self.assertAlmostEqual(report["marks"][0]["startMs"], 1000 - audio_place.LEAD, delta=400)
+        self.assertLess(report["size"], 400_000)
+
+    def test_two_types_far_apart_are_joined(self):
+        report = self.check_part(self.whole(), [(1, 1), (2, 2), (3, 3), (25, 26)])
+        self.assertEqual((report["verdict"], len(report["spans"])), ("pass", 2))
+        self.assertEqual(report["spans"][0][0], 0)
+
+    def test_a_wanted_question_that_the_whole_part_lacks(self):
+        report = self.check(self.whole(), [(35, 36)])
+        self.assertEqual((report["verdict"], report["problems"]),
+                         ("stop", ["question 35-36: not in the file"]))
+
+    def test_a_clip_is_kept_as_it_is(self):
+        """"3번 출구" in a dialogue is no question 3."""
+        recording = Recording(2.0, ("다음을 듣고 물음에 답하십시오", 2.0), 1.2, ("3번 출구로 나오세요", 3.0),
+                              2.0, ("21번", 0.8), PAUSE, ("22번", 0.8), PAUSE)
+        report = self.check(recording, [(21, 22)])
+        self.assertEqual((report["spans"], report["marks"][0]["startMs"] < 2100), (None, True))
+
+    def test_the_same_whole_part_is_not_heard_twice(self):
+        recording = self.whole()
+        self.check_part(recording, [(21, 22)])
+        heard = len(recording.heard_ranges)
+        self.check_part(recording, [(21, 22)])
+        self.assertEqual(len(recording.heard_ranges), heard)
 
     def test_the_answering_pauses_of_a_short_file(self):
         """Three questions: every other silence is a breath, one of them right
