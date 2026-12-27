@@ -31,6 +31,9 @@ LISTS = {"solution": ("pages", "table", "groups", "questions"),
 VISUAL = {"chart", "email", "message", "notice", "picture", "poster", "web_page"}
 CHOICE = {"choice", "order", "insert"}
 AUDIO_FILES = ("listening.mp3", "heard.json", "report.json")
+# In a pack folder from its first moment: a build that broke off is ours to
+# clear away, though it has no pack.json yet.
+OURS = ".topik-pack"
 
 
 class PackError(Exception):
@@ -120,10 +123,11 @@ def fresh(folder: Path) -> Path:
     """An empty pack folder in place of the pack that was there; any other
     folder with something in it is refused."""
     if folder.exists():
-        if any(folder.iterdir()) and not (folder / "pack.json").is_file():
+        if any(folder.iterdir()) and not any((folder / n).is_file() for n in ("pack.json", OURS)):
             raise PackError(f"{folder} holds something that is not a pack: give another --out")
         shutil.rmtree(folder)
     (folder / "pictures").mkdir(parents=True)
+    (folder / OURS).touch()
     return folder
 
 

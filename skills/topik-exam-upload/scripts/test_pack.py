@@ -188,6 +188,13 @@ class JoinTests(unittest.TestCase):
                                                {"answers": [2]}])
         self.assertEqual(joined, {"exam": {"round": 1}, "answers": [1, 2]})
 
+    def test_builds_again_where_a_build_broke_off(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = pack.fresh(Path(folder) / "pack")
+            (target / "pictures" / "half.png").write_bytes(b"cut before the error")
+            pack.fresh(target)
+            self.assertEqual(list((target / "pictures").iterdir()), [])
+
     def test_never_replaces_a_folder_that_is_not_a_pack(self):
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "notes.txt").write_text("mine")
