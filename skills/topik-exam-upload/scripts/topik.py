@@ -405,15 +405,16 @@ class Api:
     def upload(self, path: Path) -> str:
         return upload(path)["id"]
 
-    def put_page(self, sha256: str, page: int, name: str, pages: int, png: bytes) -> None:
-        body, kind = form({"name": name, "pages": pages}, f"page-{page}.png", png)
-        request("PUT", f"/v1/admin/source-documents/{sha256}/pages/{page}", raw=body,
+    def put_pages(self, document: dict, numbers: list[int], tiff: bytes) -> None:
+        body, kind = form({"name": document["name"], "pages": document["pages"],
+                           "numbers": ",".join(map(str, numbers))}, "pages.tiff", tiff)
+        request("PUT", f"/v1/admin/source-documents/{document['sha256']}/pages", raw=body,
                 content_type=kind)
 
 
 def cmd_push(a):
     """The pack, as one draft exam. Run it again after a failure: it goes on."""
-    out(push.push(Path(a.out), Api(), a.allow_duplicate))
+    out(push.push(Path(a.folder), Api(), a.allow_duplicate))
 
 
 JSON_ROLES = ("booklet", "answer_key", "script", "solution")
@@ -919,7 +920,7 @@ def cmd_pack(a):
         if not sep:
             sys.exit(f"--booklet takes PDF=JSON, not {pair!r}")
         booklets.append((local_file(pdf), Path(source)))
-    folder = Path(a.out)
+    folder = Path(a.folder)
     others = {role: [Path(p) for p in getattr(a, role) or []] for role in pack.ROLES}
     pack.build(folder, a.type, a.title, "partial" if a.partial else "full", booklets,
                others, Path(a.audio) if a.audio else None)
@@ -927,7 +928,7 @@ def cmd_pack(a):
 
 
 def cmd_pack_check(a):
-    checked = pack.Pack(Path(a.out))
+    checked = pack.Pack(Path(a.folder))
     problems = pack.check(checked)
     pack.show(problems)
     out({"title": checked.title, "type": checked.type, "scope": checked.scope,
@@ -1368,7 +1369,8 @@ def main() -> None:
     add("cut", cmd_cut, "cut the pictures of a booklet JSON out of its PDF and check them",
         (["pdf"], {}), (["booklet"], {"help": "booklet JSON with boxes"}),
         (["--out"], {"default": ".upload/crops"}))
-    PACK = (["--out"], {"default": str(PACK_FOLDER), "help": "pack folder"})
+    PACK = (["folder"], {"nargs": "?", "default": str(PACK_FOLDER),
+                         "help": f"pack folder ({PACK_FOLDER})"})
     add("pack", cmd_pack, "put everything of an exam in one folder and check it",
         (["--title"], {"required": True}),
         (["--type"], {"required": True, "choices": list(exam_layout.SECTIONS)}),
@@ -1379,7 +1381,8 @@ def main() -> None:
         (["--solution"], {"action": "append", "help": "solution JSON; repeat"}),
         (["--answer-key"], {"action": "append", "help": "answer key JSON; repeat"}),
         (["--script"], {"action": "append", "help": "listening script JSON; repeat"}),
-        (["--audio"], {"help": "the folder `topik audio` wrote"}), PACK)
+        (["--audio"], {"help": "the folder `topik audio` wrote"}),
+        (["--out"], {"dest": "folder", "default": str(PACK_FOLDER), "help": "pack folder"}))
     add("mix", cmd_mix, "swap whole question types between packs: N packs give N new exams",
         (["packs"], {"nargs": "+", "help": "pack folders, all of one exam type"}),
         (["--title"], {"required": True, "help": "the new exams are named TITLE 1, TITLE 2, …"}),

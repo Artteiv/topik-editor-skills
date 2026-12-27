@@ -1,6 +1,7 @@
 """Pictures cut out of a PDF page: where, what is wrong with them, and the
 parts of one picture joined."""
 
+import io
 import sys
 import tempfile
 import unittest
@@ -40,6 +41,14 @@ class PagesTests(unittest.TestCase):
         self.assertEqual(pages.render_page(self.pdf, 2, 2).size, (1000, 2000))
         with self.assertRaisesRegex(pages.PackError, "2 pages, no page 3"):
             pages.render_page(self.pdf, 3, 1)
+
+    def test_pages_for_the_text_check_go_in_one_picture_file(self):
+        with Image.open(io.BytesIO(pages.pages_tiff(self.pdf, [2, 1]))) as tiff:
+            self.assertEqual((tiff.format, tiff.n_frames, tiff.mode, tiff.size),
+                             ("TIFF", 2, "L", (1500, 3000)))
+            self.assertEqual(tiff.getextrema(), (255, 255))  # page 2 is blank
+            tiff.seek(1)
+            self.assertLess(tiff.getextrema()[0], 40)
 
     def test_a_box_that_is_not_one(self):
         for box in ([500, 100, 400, 300], [0, 0, 1200, 300]):

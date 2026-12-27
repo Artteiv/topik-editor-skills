@@ -60,10 +60,11 @@ def rectangle(size: tuple[int, int], box: list[int], margin: int) -> list[int]:
             min(w, x1 * w // 1000 + margin), min(h, y1 * h // 1000 + margin)]
 
 
-def page_png(pdf: Path, page: int) -> bytes:
-    """A page as the server's text check takes it."""
+def pages_tiff(pdf: Path, numbers: list[int]) -> bytes:
+    """Pages as the server's text check takes them: grey, all in one TIFF."""
+    first, *others = (render_page(pdf, n, TEXT_SCALE).convert("L") for n in numbers)
     data = io.BytesIO()
-    render_page(pdf, page, TEXT_SCALE).convert("L").save(data, "PNG")
+    first.save(data, "TIFF", save_all=True, append_images=others, compression="tiff_deflate")
     return data.getvalue()
 
 

@@ -87,8 +87,9 @@ class FakeApi:
             return f"media-{self.uploads}"
         return self.did(f"upload {path.name}", act)
 
-    def put_page(self, sha256, page, name, pages, png):
-        self.did(f"page {page}", lambda: self.pages[sha256].append(page))
+    def put_pages(self, document, numbers, tiff):
+        self.did(f"pages {numbers[0]}-{numbers[-1]}",
+                 lambda: self.pages[document["sha256"]].extend(numbers))
 
 
 def picture_group():
@@ -119,9 +120,13 @@ class PushTests(unittest.TestCase):
             **sample})
 
     def push(self, **more):
-        return push.push(self.pack, self.api, draw=lambda pdf, sha, page: b"png", **more)
+        return push.push(self.pack, self.api, draw=self.draw, **more)
 
-    ALL = ["page 2", "page 3", "page 4", "upload 1.png", "upload 2.png", "upload 3.png",
+    @staticmethod
+    def draw(pdf, sha, numbers):
+        return b"tiff"
+
+    ALL = ["pages 2-4", "upload 1.png", "upload 2.png", "upload 3.png",
            "upload 4.png", "exam", "import", "upload listening.mp3", "set audio", "heard", "marks"]
 
     def test_sends_everything_in_order(self):
@@ -168,6 +173,42 @@ class PushTests(unittest.TestCase):
                     self.assertEqual(self.api.uploads, 5 + again)
                     self.assertEqual(self.api.pages[A], [2, 3, 4])
 
+    def test_pages_go_together_as_many_as_fit(self):
+        many = mock.patch("push.pages_needed", return_value=list(range(1, 21)))
+        with many:
+            self.push()
+        self.assertEqual(self.api.calls[:2], ["pages 1-15", "pages 16-20"])
+        self.setUp()
+        self.draw = lambda pdf, sha, numbers: b"." * (len(numbers) * push.MAX_PICTURES // 4)
+        with many:
+            self.push()
+        self.assertEqual(self.api.calls[:3], ["pages 1-3", "pages 4-6", "pages 7-9"])
+        self.assertEqual(self.api.pages[A], list(range(1, 21)))
+
+    def test_waits_while_the_text_reader_has_no_room(self):
+        read, busy = self.api.put_pages, [push.ApiError(503, "ocr_unavailable")] * 3
+
+        def put_pages(*args):
+            if busy:
+                raise busy.pop()
+            read(*args)
+
+        with mock.patch.object(self.api, "put_pages", put_pages), mock.patch("time.sleep") as sleep:
+            self.push()
+        self.assertEqual(self.api.calls, self.ALL)
+        self.assertEqual(sleep.call_args_list, [mock.call(push.PAGE_WAIT)] * 3)
+
+    def test_a_text_reader_that_stays_away_ends_the_run(self):
+        with mock.patch.object(self.api, "put_pages", side_effect=push.ApiError(503, "")) as sent, \
+                mock.patch("time.sleep"), self.assertRaisesRegex(push.PushError, "exam-1.pdf for 3 min"):
+            self.push()
+        self.assertEqual((sent.call_count, self.api.calls), (push.PAGE_TRIES, []))
+        # Any other refusal is not a matter of waiting.
+        with mock.patch.object(self.api, "put_pages", side_effect=push.ApiError(400, "")) as sent, \
+                self.assertRaises(push.ApiError):
+            self.push()
+        self.assertEqual(sent.call_count, 1)
+
     def test_a_pack_with_an_error_is_not_sent(self):
         self.build(rows=[])
         with self.assertRaisesRegex(push.PushError, "3 errors in the pack: nothing sent"):
@@ -191,7 +232,7 @@ class PushTests(unittest.TestCase):
     def test_a_server_that_checks_no_text_gets_no_page(self):
         self.api.configured = False
         self.push()
-        self.assertEqual(self.api.calls, self.ALL[3:])
+        self.assertEqual(self.api.calls, self.ALL[1:])
 
     def test_a_changed_pack_does_not_go_into_the_same_exam(self):
         self.push()

@@ -1,6 +1,6 @@
 """`topik push`: uploads a pack as one draft exam. No PDF is sent: the pages
-go one by one as pictures, to be read and thrown away by the server's text
-check, and only the cut pictures and the listening file are kept there.
+go as pictures, to be read and thrown away by the server's text check, and
+only the cut pictures and the listening file are kept there.
 
     text of the pages → pictures → draft exam → content → listening file → marks
 
@@ -23,6 +23,11 @@ import pack as packs
 
 MAX_FILES = 10  # of one import (StartImportDto.files)
 WAIT_SECONDS = 5
+# Pages sent together (BATCH_PAGES of the server). Its text reader takes few
+# requests a minute, however many pages each has; when it has no room, wait.
+PAGES_TOGETHER = 15
+MAX_PICTURES = 27 * 1024 * 1024  # the server takes 28 MB; 15 scanned pages are about 21
+PAGE_TRIES, PAGE_WAIT = 10, 20
 # Marks of the server this close to ours are the same mark.
 SAME_MARK_MS = 100
 
@@ -57,15 +62,15 @@ def say(text: str) -> None:
     print(text, file=sys.stderr)
 
 
-def draw_page(pdf: Path, sha256: str, page: int) -> bytes:
+def draw_pages(pdf: Path, sha256: str, numbers: list[int]) -> bytes:
     import pages
     if not pdf.is_file() or pages.sha256(pdf) != sha256:
         raise PushError(f"{pdf} is gone or changed: its pages are needed for the text check. "
                         "Put it back, or run `topik pack` again")
-    return pages.page_png(pdf, page)
+    return pages.pages_tiff(pdf, numbers)
 
 
-def push(folder: Path, api, allow_duplicate: str | None = None, draw=draw_page) -> dict:
+def push(folder: Path, api, allow_duplicate: str | None = None, draw=draw_pages) -> dict:
     pack = packs.Pack(folder)
     problems = packs.check(pack)
     packs.show(problems)
@@ -129,10 +134,31 @@ def send_pages(pack, api, draw) -> None:
             return
         wanted = [p for p in pages_needed(booklet["groups"], document["pages"])
                   if p not in known["pages"]]
-        for i, page in enumerate(wanted, 1):
-            say(f"text of {document['name']}: page {page} ({i}/{len(wanted)})")
-            api.put_page(sha, page, document["name"], document["pages"],
-                         draw(Path(document["path"]), sha, page))
+        while wanted:
+            numbers = wanted[:PAGES_TOGETHER]
+            while len(pictures := draw(Path(document["path"]), sha, numbers)) > MAX_PICTURES \
+                    and len(numbers) > 1:
+                numbers = numbers[:len(numbers) // 2]
+            say(f"text of {document['name']}: pages {layout.spans(numbers)}")
+            send_numbers(api, document, numbers, pictures)
+            wanted = wanted[len(numbers):]
+
+
+def send_numbers(api, document: dict, numbers: list[int], pictures: bytes) -> None:
+    """Sent again while the text reader has no room: the same page twice is
+    one page."""
+    for left in reversed(range(PAGE_TRIES)):
+        try:
+            return api.put_pages(document, numbers, pictures)
+        except ApiError as e:
+            if e.status != 503:
+                raise
+            if not left:
+                raise PushError(f"the server could not read the text of {document['name']} for "
+                                f"{PAGE_TRIES * PAGE_WAIT // 60} minutes. Run the same command "
+                                "later: it goes on from there") from e
+            say(f"the text reader is busy, again in {PAGE_WAIT} s")
+            time.sleep(PAGE_WAIT)
 
 
 def send_pictures(pack, api, media: Store) -> None:
