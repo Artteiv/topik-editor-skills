@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 import pack  # noqa: E402
-from sample_pack import answer_rows, exam_groups, group, question, write_pack  # noqa: E402
+from sample_pack import answer_rows, exam_groups, group, question, script, write_pack  # noqa: E402
 
 
 class PackCheckTests(unittest.TestCase):
@@ -111,6 +111,30 @@ class PackCheckTests(unittest.TestCase):
         self.assertEqual(self.lines(scope="partial", groups=[group("듣기", 1, 2)]),
                          ["error: 듣기 3: missing"])
         self.assertEqual(self.lines(scope="partial", groups=[]), ["error: exam: no question"])
+
+    def test_a_practice_set_takes_only_its_own_answers(self):
+        whole, own = exam_groups(), [group("듣기", 1, 3)]
+        solution = {"pages": [1], "table": [{"area": "읽기", "number": 1, "option": 2}],
+                    "groups": [{"area": "듣기", "from": 21, "to": 22, "transcript": []}],
+                    "questions": [{"area": "듣기", "number": n, "option": 1} for n in (3, 4)]}
+        files = {"answer_key": {"answers": answer_rows(whole)}, "script": script(whole),
+                 "solution": solution}
+        asked = {("듣기", n) for n in (1, 2, 3)}
+        kept = pack.only(files, asked)
+        self.assertEqual([r["number"] for r in kept["answer_key"]["answers"]], [1, 2, 3])
+        self.assertEqual([(g["from"], g["to"]) for g in kept["script"]["groups"]], [(1, 3)])
+        self.assertEqual((kept["solution"]["pages"], kept["solution"]["table"],
+                          kept["solution"]["groups"]), ([1], [], []))
+        self.assertEqual([q["number"] for q in kept["solution"]["questions"]], [3])
+        self.assertEqual(pack.strangers(kept, asked), [])
+        self.assertEqual(pack.strangers(files, asked),
+                         [("answer_key", "듣기 4-50"), ("answer_key", "쓰기 51-54"),
+                          ("answer_key", "읽기 1-50"), ("solution", "듣기 4"), ("solution", "읽기 1"),
+                          ("script", "듣기 4-50")])
+        # A pack changed by hand is not sent with them.
+        self.assertIn("error: 듣기 4-50: in answer_key, not in the exam: the server would make "
+                      "empty questions",
+                      self.lines(groups=own, rows=answer_rows(whole), scope="partial"))
 
     def test_listening_file(self):
         only = [group("듣기", 1, 3)]

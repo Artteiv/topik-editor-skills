@@ -36,6 +36,10 @@ class PushError(Exception):
     """The upload stopped; the message says why and what to do."""
 
 
+class PicturesGone(PushError):
+    """Pictures sent earlier went with the draft they were in."""
+
+
 class ApiError(SystemExit):
     """The API refused a request. Ends the command unless it is caught."""
 
@@ -86,7 +90,12 @@ def push(folder: Path, api, allow_duplicate: str | None = None, draw=draw_pages)
     send_pages(pack, api, draw)
     send_pictures(pack, api, media)
     exam = draft_exam(pack, api, state)
-    job, sent = send_content(pack, api, state, media, exam["id"])
+    try:
+        job, sent = send_content(pack, api, state, media, exam["id"])
+    except PicturesGone as e:
+        say(f"{e}: sending them again")
+        send_pictures(pack, api, media)
+        job, sent = send_content(pack, api, state, media, exam["id"])
     marks = send_audio(pack, api, state, media, exam, again=sent) if pack.audio else None
     return {"exam": exam["id"], "title": pack.title, "env": api.env,
             "openFlags": sum(f["count"] for f in job.get("openFlags") or []),
@@ -250,8 +259,7 @@ def send_content(pack, api, state: Store, media: Store, exam: str) -> tuple[dict
                 for picture in pack.pictures.values():
                     media.pop(picture["sha256"], None)
                 media.save()
-                raise PushError("pictures sent earlier are no longer on the server: run "
-                                "`topik push` again to send them again") from e
+                raise PicturesGone("pictures sent earlier are no longer on the server") from e
         job = wait_import(api, latest)
         if job["status"] != "succeeded":
             raise PushError(f"import {job['id']} {job['status']}: {job.get('error')}")

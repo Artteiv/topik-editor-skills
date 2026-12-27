@@ -80,6 +80,42 @@ def join_role(role: str, parts: list[dict]) -> dict:
     return joined
 
 
+def only(files: dict[str, dict], asked: set[tuple[str, int]]) -> dict[str, dict]:
+    """The files without what is of no question in `asked`: the server would
+    make an empty question of each. A practice set often comes with the
+    answers of the whole exam."""
+    ours = lambda area, numbers: any((area, n) in asked for n in numbers)
+    kept = {}
+    for role, content in files.items():
+        kept[role] = {**content}
+        for name in LISTS[role]:
+            rows = content.get(name)
+            if name == "pages" or rows is None:
+                continue
+            if name == "groups":
+                rows = [g for g in rows if ours(g["area"], range(g["from"], g["to"] + 1))]
+            else:
+                rows = [r for r in rows if (r["area"], r["number"]) in asked]
+            if role == "script":
+                rows = [{**g, "audio": [a for a in g.get("audio") or []
+                                        if not a.get("questions") or ours(g["area"], a["questions"])]}
+                        for g in rows]
+            kept[role][name] = rows
+    return kept
+
+
+def strangers(files: dict[str, dict], asked: set[tuple[str, int]]) -> list[tuple[str, str]]:
+    """(role, questions) the files have something of, but the exam has not."""
+    key, shown, table = answers(files)
+    spoken_of = {(layout.AREA["listening"], n) for a, b in transcripts(files) for n in range(a, b + 1)}
+    lines = []
+    for role, has in (("answer_key", key), ("solution", {**table, **shown}), ("script", spoken_of)):
+        extra = set(has) - asked
+        lines += [(role, f"{area} {layout.spans([n for a, n in extra if a == area])}")
+                  for area in sorted({a for a, _ in extra})]
+    return lines
+
+
 def fresh(folder: Path) -> Path:
     """An empty pack folder in place of the pack that was there; any other
     folder with something in it is refused."""
@@ -107,6 +143,11 @@ def build(folder: Path, exam_type: str, title: str, scope: str,
         if lacking:
             raise PackError(f"{audio}: no {', '.join(lacking)}; it is the folder `topik audio` wrote")
     contents = [(pdf, join_booklets(parts)) for pdf, parts in by_pdf.items()]
+    asked = {(g["area"], q["number"]) for _, booklet in contents
+             for g in booklet["groups"] for q in g["questions"]}
+    for role, where in strangers(joined, asked):
+        print(f"left out: {where} of the {role}, not in this exam", file=sys.stderr)
+    joined = only(joined, asked)
 
     fresh(folder)
     documents, pictures = [], {}
@@ -324,11 +365,8 @@ def check_numbers(pack: Pack, found: Problems) -> None:
 def check_questions(pack: Pack, found: Problems) -> None:
     key, shown, table = answers(pack.files)
     asked = {(g["area"], q["number"]) for _, g, q in pack.questions()}
-    for source, rows in (("answer_key", key), ("solution", {**table, **shown})):
-        extra = sorted(set(rows) - asked)
-        for area in sorted({a for a, _ in extra}):
-            found.warning(f"{area} {layout.spans([n for a, n in extra if a == area])}",
-                          f"in {source}, not in the exam: the server leaves them out")
+    for role, where in strangers(pack.files, asked):
+        found.error(where, f"in {role}, not in the exam: the server would make empty questions")
     for _, g, q in pack.questions():
         at = g["area"], q["number"]
         where = f"{at[0]} {at[1]}"

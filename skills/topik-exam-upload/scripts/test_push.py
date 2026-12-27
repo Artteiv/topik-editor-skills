@@ -262,8 +262,6 @@ class PushTests(unittest.TestCase):
 
     def test_pictures_gone_from_the_server_are_sent_again(self):
         self.api.refuse = {"import": push.ApiError(400, '{"errors":[{"message":"no such media"}]}')}
-        with self.assertRaisesRegex(push.PushError, "again to send them again"):
-            self.push()
         self.push()
         self.assertEqual(self.api.uploads, 4 + 4 + 1)
 
