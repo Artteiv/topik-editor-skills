@@ -122,6 +122,15 @@ class AudioCheckTests(unittest.TestCase):
              for m in audio_place.place(segments, silences, wanted)],
             [(39_700 + n * 20_000, 46_300 + n * 20_000, True) for n in (1, 2, 3)])
 
+    def test_a_word_heard_wholly_inside_a_silence_is_after_it(self):
+        # Two measurings of one file differ by a few ms.
+        for silence_end in (4597, 4600, 4604):
+            [segment] = audio_place.to_segments(
+                [{"word": "47번", "start": 3.2, "end": 4.6}],
+                [{"start": 3.2, "end": 4.6, "text": "47번", "avgLogprob": -0.9}],
+                [[1000, silence_end]])
+            self.assertEqual((segment["startMs"], segment["endMs"]), (min(silence_end, 4600), 4600))
+
     def test_a_question_that_is_not_there(self):
         recording = Recording(2.0, *single(1), *single(3))
         report = self.check(recording, [(1, 1), (2, 2), (3, 3)])

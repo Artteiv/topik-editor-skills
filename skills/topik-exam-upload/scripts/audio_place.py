@@ -26,6 +26,7 @@ LEAD = 300  # a mark sits this long before the first word, after the last
 MIN_SOUND = 3000  # sound with no speech heard, worth listening to again
 STRETCH_PAD = 500
 WORD_SLACK = 10  # a word is in a segment when its middle is, give or take this
+SILENCE_SLACK = 10  # the end of a silence is measured to within a few ms
 
 
 def ms(seconds: float) -> int:
@@ -40,8 +41,8 @@ def to_segments(words: list[dict], segments: list[dict], silences: list[list[int
     timed = []
     for w in words:
         start, end = ms(w["start"]), ms(w["end"])
-        edges = [b for _, b in silences if start <= b < end]
-        timed.append({"word": w["word"], "startMs": max(edges) if edges else start,
+        edges = [b for _, b in silences if start <= b < end + SILENCE_SLACK]
+        timed.append({"word": w["word"], "startMs": min(max(edges), end) if edges else start,
                       "endMs": end, "middle": (start + end) / 2})
     out = []
     for s in segments:
