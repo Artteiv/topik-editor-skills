@@ -1,7 +1,6 @@
 """`topik push` against an API that remembers what it was sent and can lose
 the connection at any call."""
 
-import json
 import sys
 import tempfile
 import unittest
