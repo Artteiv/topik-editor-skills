@@ -34,7 +34,7 @@ Chạy **đúng 4 bước theo thứ tự dưới đây**, không đảo:
      ```bash
      topik listening-stt <examId> --out .upload/listening-stt.json
      ```
-   - Nếu lệnh báo STT chưa `done` / chưa có `segments`: gọi `topik call POST /v1/admin/audio-transcriptions/<mediaId>/rerun` chờ server nghe xong (hoặc chạy `topik transcribe-audio <examId> <listening.mp3>` nếu có sẵn MP3 trên máy Mac Apple Silicon), rồi chạy lại `listening-stt`. Đơn vị nằm trong `unmarked_units` (chưa có `startMs`) thì không đoán mò chữ: ghi vào phần "Cần người xem".
+   - Nếu lệnh báo STT chưa `done` / chưa có `segments`: gọi `topik call POST /v1/admin/audio-transcriptions/<mediaId>/rerun` chờ server nghe xong (hoặc chạy `topik transcribe-audio <examId> <listening.mp3>` nếu có sẵn đúng file MP3 đó trên máy, cần `topik setup`), rồi chạy lại `listening-stt`. Đơn vị nằm trong `unmarked_units` (chưa có `startMs`) thì không đoán mò chữ: ghi vào phần "Cần người xem".
    - Đọc `.upload/listening-stt.json` theo từng nhóm. Đối chiếu `stt_text` với `instruction`, `prompt`, `picture_text`, `options` và `correct_option` để:
      * bỏ câu đọc số thứ tự/hướng dẫn đầu câu (`1번.`, `다음을 듣고…`) nếu không thuộc thoại;
      * sửa chữ Whisper nghe nhầm tên gọi, trợ từ, đuôi câu cho khớp ngữ cảnh và đáp án đúng;

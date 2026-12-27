@@ -7,11 +7,11 @@
 
 - Môi trường: dev (`https://topikcohieu.duckdns.org`)
 - Đề: `<exam id>`, TOPIK II, bản nháp
-- File: exam.pdf → `<media id>`; listening.mp3 → `<media id>`; answers-transcripts.pdf → `<media id>`
-- Gắn PDF đề: job `<id>`
-- Gửi JSON đề: Nghe 1–50 job `<id>`, Viết 51–54 job `<id>`, Đọc 1–50 job `<id>` (tóm tắt `summary` của từng job)
-- Gửi JSON cuốn giải: job `<id>`, 5 cụm trang, đáp án 100, lời thoại 50, lời giải 104, thiếu: không
-- Gemini: không dùng (hoặc: dùng cho …, người dùng cho phép)
+- Nguồn: exam.pdf (40 trang), listening.mp3 (62 phút), answers-transcripts.pdf (28 trang)
+- File nghe: `pass`, đủ 50 câu (hoặc: `listen`, chưa chắc câu …)
+- Gói đề: 104 câu, 23 ảnh, 0 lỗi, 2 cảnh báo (câu nào, vì sao để lại)
+- Gửi: 104 câu, 15 cờ, mốc nghe 35, cần nghe lại: không
+- Đề trộn thì ghi thêm: câu nào lấy từ đề nào (`mix.json`)
 
 ## Sửa sau khi gửi
 - Đọc 19–20, đoạn văn: thêm một từ bị bỏ (trang 24)
@@ -34,7 +34,8 @@
 - Đọc 42: bảng đáp án ghi ②, lời giải cùng sách chọn ①
 - Nhóm Đọc 44–45 bị từ chối hai lần (`unit_rejected`, lý do `<message>`): cần người nhập
 - Đọc 37 vẫn trống sau khi gửi lại nhóm (trang 30): cần người nhập câu
-- Chưa so được chữ với OCR (cờ `ocr_unavailable`): chạy lại nhập đề hoặc người xem
+- Chưa so được chữ với OCR (cờ `ocr_unavailable`): người xem lại chữ của đề
+- Mốc Nghe 14: máy chưa chắc (`script_not_heard`), cần người nghe
 
 ## Lệnh đã ghi dữ liệu
 ~~~

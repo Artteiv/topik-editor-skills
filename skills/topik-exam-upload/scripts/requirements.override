@@ -1,0 +1,2 @@
+# mlx-whisper asks for torch (400 MB) only to convert models: never imported here.
+torch; sys_platform == "never"

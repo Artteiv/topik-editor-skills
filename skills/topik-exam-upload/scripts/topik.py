@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Command-line client of the TOPIK exam API for the topik-exam-upload skill.
 
-Python 3.10+, standard library only. Talks to one environment: local, dev or
+Python 3.10+. This file needs the standard library only; the commands of
+IN_ENV (pages, pictures, audio) run with the Python `topik setup` builds
+(local_env.py). Talks to one environment: local, dev or
 production. The exam folder's .upload/env (written by `topik use`) picks it,
 else TOPIK_ENV, else dev. Each has its own token, TOPIK_API_TOKEN_<ENV>, read
 from the environment or from ~/.config/topik/agent.env (written by the
@@ -22,23 +24,27 @@ from __future__ import annotations  # str | None on the Python 3.9 of macOS
 
 import argparse
 import datetime as dt
+import functools
 import glob
 import html
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
+
+import exam_layout
+import local_env
+import pack
+import push
 
 # Page share (of 1000) kept around a crop box: about one line above and below.
 CROP_PAD = 30
-AREA = {"listening": "듣기", "writing": "쓰기", "reading": "읽기"}
-SKILL = {v: k for k, v in AREA.items()}
+AREA, SKILL = exam_layout.AREA, exam_layout.SKILL
 MARKS = "①②③④"
 
 
@@ -53,6 +59,7 @@ WEB_URLS = {"dev": "https://topik-web.artteiv.workers.dev"}
 API_URLS = {"local": "http://localhost:3847"}
 # Pins an exam folder to one environment, so an upload never mixes two
 PIN_FILE = Path(".upload") / "env"
+PACK_FOLDER = Path(".upload") / "pack"
 _base: str | None = None
 
 
@@ -204,7 +211,7 @@ def request(method: str, path: str, body=None, raw: bytes | None = None,
             log_write(method, path, e.code)
             print(f"{method} {path} -> {e.code}: {text[:2000]}",
                   file=sys.stderr)
-            sys.exit(1)
+            raise push.ApiError(e.code, text)
         except urllib.error.URLError as e:
             if method == "GET" and attempt < 2:
                 time.sleep(5)
@@ -250,14 +257,9 @@ def question_text(q: dict) -> str:
     return "\n".join(p for p in parts if p)
 
 
-# First printed number of the sections that do not start at 1 (firstNumber in
-# the API's src/config/topik.ts).
-FIRST_NUMBER = {("topik_1", "reading"): 31, ("topik_2", "writing"): 51}
-
-
 def slot_number(exam: dict, section: dict, item: dict) -> int:
     """Printed number of a slot, from its order in the section."""
-    first = FIRST_NUMBER.get((exam.get("type"), section["skill"]), 1)
+    first = exam_layout.SECTIONS[exam["type"]][section["skill"]][0]
     return first + item["order"] - 1
 
 
@@ -298,6 +300,19 @@ def cmd_whoami(a):
     out({"env": target_env(), "api": base(), **me})
 
 
+def cmd_setup(a):
+    local_env.setup()
+    cmd_doctor(a)
+
+
+def cmd_doctor(a):
+    lacking = local_env.missing()
+    out({"ok": not lacking, "missing": lacking, "folder": str(local_env.home())})
+    if lacking:
+        print(local_env.SETUP_HINT, file=sys.stderr)
+        sys.exit(1)
+
+
 def cmd_use(a):
     pinned = PIN_FILE.read_text().strip() if PIN_FILE.is_file() else ""
     if pinned and pinned != a.env:
@@ -317,7 +332,8 @@ def cmd_find_exam(a):
 
 def cmd_create_exam(a):
     e = data(request("POST", "/v1/admin/exams",
-                     {"title": a.title, "type": a.type}))
+                     {"title": a.title, "type": a.type,
+                      "scope": "partial" if a.partial else "full"}))
     out({"id": e["id"], "title": e["title"],
          "sections": [{"id": s["id"], "skill": s["skill"]}
                       for s in e.get("sections") or []]})
@@ -330,8 +346,13 @@ def cmd_delete_exam(a):
 
 
 def cmd_upload(a):
+    m = upload(Path(a.file))
+    out({"id": m["id"], "kind": m["kind"], "originalName": m["originalName"],
+         "size": m.get("size")})
+
+
+def upload(path: Path) -> dict:
     """Start, PUT the file to the signed storage URL, complete: as the web does."""
-    path = Path(a.file)
     size = path.stat().st_size
     start = data(request("POST", "/v1/media/uploads",
                          {"fileName": path.name, "size": size}))
@@ -352,10 +373,48 @@ def cmd_upload(a):
     log_write("PUT", f"storage upload {start['uploadId']}", status)
     if status >= 300:
         sys.exit(f"PUT {path.name} to storage -> {status}")
-    m = data(request("POST", f"/v1/media/uploads/{start['uploadId']}/complete",
-                     {"fileName": path.name}))
-    out({"id": m["id"], "kind": m["kind"], "originalName": m["originalName"],
-         "size": m.get("size")})
+    return data(request("POST", f"/v1/media/uploads/{start['uploadId']}/complete",
+                        {"fileName": path.name}))
+
+
+def form(fields: dict, name: str, content: bytes) -> tuple[bytes, str]:
+    """A multipart body with one file, and its content type."""
+    edge = uuid.uuid4().hex
+    parts = [f'--{edge}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+             for k, v in fields.items()]
+    parts.append(f'--{edge}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
+                 "Content-Type: application/octet-stream\r\n\r\n".encode() + content
+                 + f"\r\n--{edge}--\r\n".encode())
+    return b"".join(parts), f"multipart/form-data; boundary={edge}"
+
+
+class Api:
+    """What push.py needs of the web."""
+
+    def __init__(self):
+        self.env = target_env()
+
+    quote = staticmethod(urllib.request.quote)
+
+    def get(self, path: str):
+        return data(request("GET", path))
+
+    def send(self, method: str, path: str, body: dict):
+        return data(request(method, path, body))
+
+    def upload(self, path: Path) -> str:
+        return upload(path)["id"]
+
+    def put_pages(self, document: dict, numbers: list[int], tiff: bytes) -> None:
+        body, kind = form({"name": document["name"], "pages": document["pages"],
+                           "numbers": ",".join(map(str, numbers))}, "pages.tiff", tiff)
+        request("PUT", f"/v1/admin/source-documents/{document['sha256']}/pages", raw=body,
+                content_type=kind)
+
+
+def cmd_push(a):
+    """The pack, as one draft exam. Run it again after a failure: it goes on."""
+    out(push.push(Path(a.folder), Api(), a.allow_duplicate))
 
 
 JSON_ROLES = ("booklet", "answer_key", "script", "solution")
@@ -474,132 +533,6 @@ def cmd_job(a):
 def listening_section(exam_id: str) -> str:
     e = data(request("GET", f"/v1/admin/exams/{exam_id}"))
     return next(s["id"] for s in e["sections"] if s["skill"] == "listening")
-
-
-AUDIO_EXTS = {".mp3", ".wav", ".wma", ".m4a", ".aac", ".ogg", ".flac"}
-PCM_RATE = 44100
-PCM_CHANNELS = 2
-PCM_BYTES_PER_SEC = PCM_RATE * PCM_CHANNELS * 2  # s16le
-
-
-def find_ffmpeg() -> str:
-    env_bin = os.environ.get("TOPIK_FFMPEG")
-    if env_bin and Path(env_bin).is_file():
-        return env_bin
-    found = shutil.which("ffmpeg")
-    if found:
-        return found
-    # Fallback to the workspace's ffmpeg-static binary when running inside topik/
-    for origin in (Path.cwd().resolve(), Path(__file__).resolve().parent):
-        for parent in (origin, *origin.parents):
-            candidate = parent / "topik-api" / "node_modules" / "ffmpeg-static" / "ffmpeg"
-            if candidate.is_file():
-                return str(candidate)
-    sys.exit("ffmpeg not found: install ffmpeg (e.g. brew install ffmpeg) or set TOPIK_FFMPEG")
-
-
-def natural_key(path: Path) -> list:
-    return [(0, int(p)) if p.isdigit() else (1, p.lower())
-            for p in re.split(r"(\d+)", path.name) if p]
-
-
-def infer_has_intro(files: list[Path], intro_flag: bool | None) -> bool:
-    if intro_flag is not None:
-        return intro_flag
-    n = len(files)
-    if n in (31, 51):
-        return True
-    if n in (30, 50):
-        return False
-    first_nums = re.findall(r"\d+", files[0].stem)
-    if first_nums and int(first_nums[-1]) == 0:
-        return True
-    sys.exit(f"cannot tell whether {n} tracks start with an intro track: "
-             "pass --intro or --no-intro")
-
-
-def cmd_merge_audio(a):
-    folder = Path(a.folder)
-    if not folder.is_dir():
-        sys.exit(f"folder not found: {folder}")
-    files = sorted(
-        (p for p in folder.iterdir()
-         if p.is_file() and not p.name.startswith(".")
-         and p.suffix.lower() in AUDIO_EXTS),
-        key=natural_key,
-    )
-    if len(files) < 2:
-        sys.exit(f"need at least 2 audio files in {folder}, found {len(files)}")
-    has_intro = infer_has_intro(files, a.intro)
-    ffmpeg = find_ffmpeg()
-
-    out_mp3 = Path(a.out)
-    out_mp3.parent.mkdir(parents=True, exist_ok=True)
-    marks_path = Path(a.marks)
-    marks_path.parent.mkdir(parents=True, exist_ok=True)
-
-    enc = subprocess.Popen(
-        [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-         "-f", "s16le", "-ar", str(PCM_RATE), "-ac", str(PCM_CHANNELS), "-i", "pipe:0",
-         "-c:a", "libmp3lame", "-b:a", "128k", "-write_xing", "0", str(out_mp3)],
-        stdin=subprocess.PIPE, stderr=subprocess.PIPE,
-    )
-    assert enc.stdin is not None and enc.stderr is not None
-
-    tracks = []
-    total_bytes = 0
-    try:
-        for idx, track_file in enumerate(files):
-            start_bytes = total_bytes
-            dec = subprocess.Popen(
-                [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(track_file),
-                 "-f", "s16le", "-ar", str(PCM_RATE), "-ac", str(PCM_CHANNELS), "pipe:1"],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            )
-            assert dec.stdout is not None and dec.stderr is not None
-            while True:
-                chunk = dec.stdout.read(65536)
-                if not chunk:
-                    break
-                enc.stdin.write(chunk)
-                total_bytes += len(chunk)
-            dec_err = dec.stderr.read().decode("utf-8", "replace").strip()
-            if dec.wait() != 0:
-                raise RuntimeError(f"ffmpeg failed decoding {track_file.name}: {dec_err}")
-            q_num = (None if idx == 0 else idx) if has_intro else idx + 1
-            tracks.append({
-                "index": idx,
-                "question": q_num,
-                "file": track_file.name,
-                "startMs": round(start_bytes * 1000 / PCM_BYTES_PER_SEC),
-                "endMs": round(total_bytes * 1000 / PCM_BYTES_PER_SEC),
-            })
-        enc.stdin.close()
-        enc_err = enc.stderr.read().decode("utf-8", "replace").strip()
-        if enc.wait() != 0:
-            raise RuntimeError(f"ffmpeg failed encoding {out_mp3}: {enc_err}")
-    except Exception as e:
-        enc.kill()
-        enc.wait()
-        sys.exit(str(e))
-
-    duration_ms = round(total_bytes * 1000 / PCM_BYTES_PER_SEC)
-    payload = {
-        "audio": str(out_mp3),
-        "trackCount": len(files),
-        "hasIntro": has_intro,
-        "durationMs": duration_ms,
-        "tracks": tracks,
-    }
-    marks_path.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
-    out({
-        "audio": str(out_mp3),
-        "marks": str(marks_path),
-        "trackCount": len(files),
-        "hasIntro": has_intro,
-        "durationMs": duration_ms,
-        "size": out_mp3.stat().st_size,
-    })
 
 
 def cmd_set_audio(a):
@@ -874,168 +807,146 @@ def wait_analysis(media_id: str) -> str | None:
     return status
 
 
-WHISPER_MODEL = "mlx-community/whisper-large-v3-turbo"
-WHISPER_RATE = 16000
-# Run by topik-ai's venv, which has mlx-whisper: reads 16 kHz mono s16le PCM
-# (passing samples, so mlx-whisper does not look for ffmpeg on PATH).
-WHISPER_CODE = """
-import json, sys
-import mlx_whisper, numpy as np
-pcm = open(sys.argv[1], "rb").read()
-audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
-result = mlx_whisper.transcribe(audio, path_or_hf_repo=sys.argv[2], language="ko",
-    word_timestamps=True, verbose=None,
-    # Long answering pauses would otherwise make Whisper repeat itself.
-    condition_on_previous_text=False)
-json.dump(result["segments"], sys.stdout, ensure_ascii=False)
-"""
-
-
-def find_whisper_python() -> str:
-    env_bin = os.environ.get("TOPIK_WHISPER_PYTHON")
-    if env_bin and Path(env_bin).is_file():
-        return env_bin
-    for origin in (Path.cwd().resolve(), Path(__file__).resolve().parent):
-        for parent in (origin, *origin.parents):
-            candidate = parent / "topik-ai" / ".venv" / "bin" / "python"
-            if candidate.is_file():
-                return str(candidate)
-    sys.exit("python with mlx-whisper not found: set TOPIK_WHISPER_PYTHON "
-             "(Apple Silicon Mac only)")
-
-
-def whisper_payload(segments: list[dict]) -> dict:
-    """mlx-whisper segments as the API takes them (times in seconds)."""
-    return {
-        "provider": "local",
-        "model": WHISPER_MODEL,
-        "words": [{"word": w["word"].strip(), "start": w["start"], "end": w["end"]}
-                  for s in segments for w in s.get("words", [])],
-        "segments": [{"start": s["start"], "end": s["end"], "text": s["text"].strip(),
-                      "avgLogprob": s["avg_logprob"]} for s in segments],
-    }
+def cmd_audio(a):
+    """Make the listening file ready and check it against the exam's own
+    questions; `topik pack --audio` takes the folder."""
+    import audio_check
+    booklets = [pack.read(Path(p)) for p in a.booklet or []]
+    listening = AREA["listening"]
+    numbers = [q["number"] for b in booklets for g in b["groups"] if g["area"] == listening
+               for q in g["questions"]] or list(exam_layout.numbers(a.type, "listening"))
+    files = {role: pack.join_role(role, [pack.read(Path(p)) for p in paths])
+             for role, paths in (("solution", a.solution), ("script", a.script)) if paths}
+    units = pack.listening_units(a.type, numbers, pack.transcripts(files))
+    report = audio_check.check_audio(Path(a.source), a.type, units, Path(a.out), a.allow_length)
+    unsure = [m for m in report["marks"] if not m["checked"]]
+    out({**{k: v for k, v in report.items() if k != "marks"},
+         "found": sum(m["startMs"] is not None for m in report["marks"]),
+         "unsure": [{**m, "at": m["startMs"] and audio_check.clock(m["startMs"] / 1000)}
+                    for m in unsure]})
+    if report["verdict"] == "stop":
+        sys.exit(1)
 
 
 def cmd_transcribe_audio(a):
+    """For an exam already on the web: hear its listening file here and have
+    the server place the marks from that."""
+    import audio_check
     section = listening_section(a.exam)
-    marks = data(request("GET",
-                         f"/v1/admin/exams/{a.exam}/sections/{section}/audio-marks"))
-    media_id = marks.get("mediaId") if isinstance(marks, dict) else None
+    base = f"/v1/admin/exams/{a.exam}/sections/{section}"
+    media_id = data(request("GET", f"{base}/audio-marks")).get("mediaId")
     if not media_id:
         sys.exit("section has no audio yet: run set-audio first")
-    audio = Path(a.audio)
-    if not audio.is_file():
-        sys.exit(f"audio not found: {audio}")
+    audio = local_file(a.audio)
     status = wait_analysis(media_id)
     if status != "done":
         sys.exit(f"audio analysis is {status}: the server needs it before taking the transcription")
-
-    python = find_whisper_python()
-    pcm = Path(a.work) / "listening-16k.pcm"
-    pcm.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([find_ffmpeg(), "-hide_banner", "-loglevel", "error", "-y",
-                    "-i", str(audio), "-f", "s16le", "-ac", "1",
-                    "-ar", str(WHISPER_RATE), str(pcm)], check=True)
-    print(f"transcribing {audio.name} with {WHISPER_MODEL} (a few minutes for a full "
-          "listening section)", file=sys.stderr)
     started = time.time()
-    heard = subprocess.run([python, "-c", WHISPER_CODE, str(pcm), WHISPER_MODEL],
-                           stdout=subprocess.PIPE, check=True)
-    segments = json.loads(heard.stdout)
-    pcm.unlink()
-    if not segments:
+    heard = audio_check.hear(audio_check.decode(audio, audio_check.HEAR_RATE),
+                             audio_check.find_silences(audio))
+    if not heard["segments"]:
         sys.exit("Whisper heard nothing in the file: check it is the listening audio; "
                  "nothing was sent")
-    payload = whisper_payload(segments)
-    (Path(a.work) / "whisper.json").write_text(
-        json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
-
-    stored = data(request("PUT", f"/v1/admin/audio-transcriptions/{media_id}", payload))
-    placed = data(request("POST",
-                          f"/v1/admin/exams/{a.exam}/sections/{section}/audio-marks/auto",
-                          {"mediaId": media_id}))
-    units = placed.get("units", []) if isinstance(placed, dict) else []
-    out({
-        "mediaId": media_id,
-        "transcription": stored.get("status") if isinstance(stored, dict) else stored,
-        "seconds": round(time.time() - started),
-        "segments": len(payload["segments"]),
-        "words": len(payload["words"]),
-        "units": len(units),
-        "unplaced": sum(1 for u in units if u.get("startMs") is None),
-        "toCheck": sum(1 for u in units if u.get("status") == "auto" and u.get("reasons")),
-    })
+    request("PUT", f"/v1/admin/audio-transcriptions/{media_id}",
+            {k: heard[k] for k in ("provider", "model", "words", "segments")})
+    units = data(request("POST", f"{base}/audio-marks/auto", {"mediaId": media_id}))["units"]
+    out({"mediaId": media_id, "seconds": round(time.time() - started),
+         "segments": len(heard["segments"]), "units": len(units),
+         "unplaced": sum(1 for u in units if u.get("startMs") is None),
+         "toCheck": sum(1 for u in units if u.get("status") == "auto" and u.get("reasons"))})
 
 
-def cmd_set_audio_marks(a):
-    raw = json.loads(Path(a.marks).read_text(encoding="utf-8-sig"))
-    tracks = raw.get("tracks") if isinstance(raw, dict) else raw
-    by_q = {t["question"]: t for t in tracks if t.get("question") is not None}
+def local_file(value: str) -> Path:
+    path = Path(value)
+    if not path.is_file():
+        sys.exit(f"no such file: {value}")
+    return path
 
-    section = listening_section(a.exam)
-    d = data(request("GET",
-                     f"/v1/admin/exams/{a.exam}/sections/{section}/audio-marks"))
-    media_id = d.get("mediaId") if isinstance(d, dict) else None
-    units = d.get("units", []) if isinstance(d, dict) else []
-    if not media_id:
-        sys.exit("section has no audio yet: run set-audio first")
-    if not units:
-        sys.exit("no listening units yet: import the listening booklet first")
 
-    if a.wait:
-        wait_analysis(media_id)
+def is_media_id(source: str) -> bool:
+    return bool(re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", source))
 
-    placed = 0
-    skipped = []
-    missing = []
-    # Reverse order so each unit's successor already has its startMs when the
-    # server computes endBeforePause from the silence list.
-    for u in reversed(units):
-        if u.get("locked"):
-            skipped.append({"from": u["from"], "to": u["to"], "reason": "locked"})
-            continue
-        start_t = by_q.get(u["from"])
-        end_t = by_q.get(u["to"])
-        if not start_t:
-            missing.append({"from": u["from"], "to": u["to"]})
-            continue
-        body = {
-            "mediaId": media_id,
-            "kind": u["kind"],
-            "id": u["id"],
-            "startMs": int(start_t["startMs"]),
-            "status": "manual",
-        }
-        if a.with_end and end_t:
-            body["endMs"] = int(end_t["endMs"])
-        request("PUT", f"/v1/admin/exams/{a.exam}/sections/{section}/audio-marks",
-                body)
-        placed += 1
 
-    out({
-        "section": section,
-        "mediaId": media_id,
-        "placed": placed,
-        "skipped": list(reversed(skipped)),
-        "missing": list(reversed(missing)),
-    })
+def page_image(source: str, page: int, cache: Path):
+    """A page as a picture: of a PDF on this machine, or of one an exam
+    uploaded earlier still has on the server (its media id)."""
+    from PIL import Image
+
+    import pages
+    if not is_media_id(source):
+        return pages.render_page(local_file(source), page, pages.VIEW_SCALE)
+    kept = cache / f".page-{source[:8]}-{page:02d}.png"
+    if not kept.exists():
+        cache.mkdir(parents=True, exist_ok=True)
+        kept.write_bytes(request("GET", f"/v1/media/{source}/pages/{page}", want_bytes=True))
+    return Image.open(kept)
 
 
 def cmd_pages(a):
-    count = data(request("GET", f"/v1/media/{a.media}/pages"))
-    total = count.get("pages") if isinstance(count, dict) else count
-    first, last = a.first or 1, a.last or total
+    import pages
+    if is_media_id(a.pdf):
+        count = data(request("GET", f"/v1/media/{a.pdf}/pages"))
+        total, name = count.get("pages") if isinstance(count, dict) else count, a.pdf[:8]
+    else:
+        pdf = local_file(a.pdf)
+        total, name = pages.page_count(pdf), pages.sha256(pdf)[:8]
     folder = Path(a.out)
     folder.mkdir(parents=True, exist_ok=True)
     saved = []
-    for n in range(first, last + 1):
-        # The media id keeps pages of the booklet and of the answer file apart.
-        target = folder / f"page-{a.media[:8]}-{n:02d}.png"
+    for n in range(a.first or 1, min(a.last or total, total) + 1):
+        # The file's id keeps pages of the booklet and of the answers apart.
+        target = folder / f"page-{name}-{n:02d}.png"
         if not target.exists():
-            target.write_bytes(request("GET", f"/v1/media/{a.media}/pages/{n}",
-                                       want_bytes=True))
+            page_image(a.pdf, n, folder).save(target)
         saved.append(str(target))
     out({"pages": total, "saved": saved})
+
+
+def cmd_cut(a):
+    """Every picture of a booklet JSON, cut as it will be uploaded."""
+    import pages
+    booklet = read_json(a.booklet)
+    cuts = pages.cut_boxes(booklet.get("boxes") or [], local_file(a.pdf), Path(a.out))
+    out({"pictures": len(cuts), "folder": a.out,
+         "problems": [c for c in cuts if c["problems"]],
+         "saved": [{k: c[k] for k in ("file", "page", "target", "option", "size")} for c in cuts]})
+
+
+def cmd_pack(a):
+    """One folder with everything of the exam, built from the agent's files."""
+    booklets = []
+    for pair in a.booklet:
+        pdf, sep, source = pair.rpartition("=")
+        if not sep:
+            sys.exit(f"--booklet takes PDF=JSON, not {pair!r}")
+        booklets.append((local_file(pdf), Path(source)))
+    folder = Path(a.folder)
+    others = {role: [Path(p) for p in getattr(a, role) or []] for role in pack.ROLES}
+    pack.build(folder, a.type, a.title, "partial" if a.partial else "full", booklets,
+               others, Path(a.audio) if a.audio else None)
+    cmd_pack_check(a)
+
+
+def cmd_pack_check(a):
+    checked = pack.Pack(Path(a.folder))
+    problems = pack.check(checked)
+    pack.show(problems)
+    out({"title": checked.title, "type": checked.type, "scope": checked.scope,
+         "questions": len(checked.questions()), "pictures": len(checked.pictures),
+         "documents": [d["name"] for d in checked.documents], "files": sorted(checked.files),
+         "audio": bool(checked.audio), "errors": len(problems.errors()),
+         "warnings": len(problems) - len(problems.errors())})
+    if problems.errors():
+        sys.exit(1)
+
+
+def cmd_mix(a):
+    """N packs in, N new exams out; each is pushed like any pack."""
+    import mix
+    result = mix.mix([Path(f) for f in a.packs], Path(a.out), a.title)
+    out(result)
+    if any(e["errors"] or e["audio"] == "stop" for e in result["exams"]):
+        sys.exit(1)
 
 
 def cmd_exam(a):
@@ -1250,22 +1161,24 @@ def ocr_flags(exam_id: str, exam: dict) -> list[dict]:
     from what the page prints; crop the page at `box` (topik crop) and look.
     ocr_page_range: the group's pages look wrong. ocr_unavailable: the check
     did not run (needs a person)."""
-    media = {}
+    sources = {}
     for section in exam["sections"]:
         for item in section["items"]:
             q = item.get("question") or {}
             g = q.get("group") or {}
-            media[q.get("id")] = media[q.get("groupId")] = g.get("sourceMediaId")
+            source = g.get("sourceMediaId"), g.get("sourceDocument")
+            sources[q.get("id")] = sources[q.get("groupId")] = source
     flags = data(request("GET", f"/v1/admin/exams/{exam_id}/flags"))
     rows = []
     for f in flags:
         if not f["code"].startswith("ocr_"):
             continue
         s = f.get("suggestion") or {}
+        media, document = sources.get(f.get("questionId") or f.get("groupId")) or (None, None)
         rows.append({"flag": f["id"], "code": f["code"], "number": f.get("number"),
                      "field": f.get("field"), "page": s.get("page"),
                      "exam": s.get("exam"), "ocr": s.get("ocr"), "box": s.get("box"),
-                     "media_id": media.get(f.get("questionId") or f.get("groupId")),
+                     "media_id": media, "document": document,
                      "message": f["message"]})
     return rows
 
@@ -1273,7 +1186,7 @@ def ocr_flags(exam_id: str, exam: dict) -> list[dict]:
 def cmd_crop(a):
     """Cut a box out of a PDF page: box is y0,x0,y1,x1 on the page's 0-1000
     scale (the box of an ocr_mismatch flag). Keeps one line above and below."""
-    out(crop(a.media, a.page, [int(v) for v in a.box.split(",")], a.out))
+    out(crop(a.pdf, a.page, [int(v) for v in a.box.split(",")], a.out))
 
 
 def cmd_crop_flags(a):
@@ -1281,50 +1194,41 @@ def cmd_crop_flags(a):
     per flag in --out, named <area><number>-<flag id>.png."""
     rows = []
     for f in ocr_flags(a.exam, load_exam(a.exam)):
-        if f["code"] != "ocr_mismatch" or not f["box"] or not f["media_id"]:
+        if f["code"] != "ocr_mismatch" or not f["box"] or not (f["media_id"] or f["document"]):
             rows.append({**f, "image": None})
             continue
+        source = f["media_id"] or str(find_pdf(f["document"]["sha256"], f["document"]["name"]))
         name = f"{f['number'] or 'group'}-{f['flag'][:8]}.png"
-        crop(f["media_id"], f["page"], f["box"], str(Path(a.out) / name))
+        crop(source, f["page"], f["box"], str(Path(a.out) / name))
         rows.append({**f, "image": str(Path(a.out) / name)})
     out(rows)
 
 
-def crop(media: str, page_no: int, box: list[int], target: str) -> dict:
-    tool = "sips" if shutil.which("sips") else (
-        "powershell" if shutil.which("powershell") else None)
-    if not tool:
-        sys.exit("topik crop needs sips (macOS) or powershell (Windows); look at the whole page instead (topik pages)")
-    y0, x0, y1, x1 = box
+@functools.cache
+def find_pdf(sha256: str, name: str) -> Path:
+    """The PDF a group was read from, by its content: in the pack's list, else
+    anywhere under the exam folder."""
+    import pages
+    packed = PACK_FOLDER / "pack.json"
+    if packed.is_file():
+        for d in read_json(str(packed))["documents"]:
+            if d["sha256"] == sha256 and Path(d["path"]).is_file():
+                return Path(d["path"])
+    for path in sorted(Path.cwd().rglob("*.pdf")):
+        if pages.sha256(path) == sha256:
+            return path
+    sys.exit(f"PDF not found: {name} (sha256 {sha256[:12]}…). "
+             "Run this in the folder of the exam, with its PDF still there")
+
+
+def crop(source: str, page_no: int, box: list[int], target: str) -> dict:
+    import pages
     folder = Path(target).resolve().parent
+    image = page_image(source, page_no, folder)
+    picture = pages.crop(image, pages.widen(box, CROP_PAD), margin=0)
     folder.mkdir(parents=True, exist_ok=True)
-    page = folder / f".page-{media[:8]}-{page_no:02d}.png"
-    if not page.exists():
-        page.write_bytes(request("GET", f"/v1/media/{media}/pages/{page_no}", want_bytes=True))
-    # PNG header: width and height are the 4-byte numbers at 16 and 20.
-    head = page.read_bytes()[:24]
-    width, height = int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
-    top = max(0, y0 - CROP_PAD) * height // 1000
-    bottom = min(1000, y1 + CROP_PAD) * height // 1000
-    left = max(0, x0 - CROP_PAD) * width // 1000
-    right = min(1000, x1 + CROP_PAD) * width // 1000
-    if tool == "sips":
-        subprocess.run(["sips", "-c", str(bottom - top), str(right - left),
-                        "--cropOffset", str(top), str(left), str(page), "--out", target],
-                       check=True, capture_output=True)
-    else:
-        # Windows: System.Drawing ships with Windows PowerShell. -Command
-        # takes one script, so the values go in it, paths single-quoted.
-        quote = lambda path: "'" + str(Path(path).resolve()).replace("'", "''") + "'"
-        script = ("Add-Type -AssemblyName System.Drawing; "
-                  f"$i = [System.Drawing.Image]::FromFile({quote(page)}); "
-                  f"$r = New-Object System.Drawing.Rectangle {left}, {top}, {right - left}, {bottom - top}; "
-                  "$c = $i.Clone($r, $i.PixelFormat); "
-                  f"$c.Save({quote(target)}, [System.Drawing.Imaging.ImageFormat]::Png); "
-                  "$c.Dispose(); $i.Dispose()")
-        subprocess.run(["powershell", "-NoProfile", "-Command", script],
-                       check=True, capture_output=True)
-    return {"saved": target, "pixels": [right - left, bottom - top]}
+    picture.save(target)
+    return {"saved": target, "pixels": list(picture.size)}
 
 
 def cmd_flags(a):
@@ -1388,6 +1292,11 @@ def cmd_call(a):
     out(data(request(a.method.upper(), a.path, body)))
 
 
+# Commands that draw pages, cut pictures or read audio (see local_env.py).
+IN_ENV = {"pages", "crop", "crop-flags", "cut", "audio", "transcribe-audio", "pack", "push",
+          "mix"}
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1399,6 +1308,8 @@ def main() -> None:
         sp.set_defaults(fn=fn)
 
     E = (["exam"], {"help": "exam id"})
+    add("setup", cmd_setup, "build the Python environment of the local commands, once per machine")
+    add("doctor", cmd_doctor, "check that environment, list what is missing")
     add("whoami", cmd_whoami, "check the token: role must be editor")
     add("use", cmd_use, "pin this exam folder to an environment",
         (["env"], {"choices": ENVS}))
@@ -1406,7 +1317,8 @@ def main() -> None:
         (["title"], {}))
     add("create-exam", cmd_create_exam, "create a draft exam",
         (["title"], {}), (["--type"], {"default": "topik_2",
-                                       "choices": ["topik_1", "topik_2"]}))
+                                       "choices": ["topik_1", "topik_2"]}),
+        (["--partial"], {"action": "store_true", "help": "a practice set"}))
     add("delete-exam", cmd_delete_exam,
         "delete a draft exam this token created; uploaded files stay", E)
     add("upload", cmd_upload, "upload a file (pdf, mp3, png…), print media id",
@@ -1427,15 +1339,16 @@ def main() -> None:
     add("job", cmd_job, "latest import job of the exam", E,
         (["--wait"], {"action": "store_true",
                       "help": "poll until it is no longer queued or running"}))
-    add("merge-audio", cmd_merge_audio,
-        "merge per-question audio tracks into one CBR MP3 and record track marks",
-        (["folder"], {"help": "folder containing the split track files"}),
-        (["--out"], {"default": ".upload/listening.mp3",
-                     "help": "merged MP3 path (default .upload/listening.mp3)"}),
-        (["--marks"], {"default": ".upload/audio-track-marks.json",
-                       "help": "track offset JSON path (default .upload/audio-track-marks.json)"}),
-        (["--intro"], {"action": argparse.BooleanOptionalAction, "default": None,
-                       "help": "first track is intro/instructions (auto-detected for 30/31/50/51 tracks)"}))
+    add("audio", cmd_audio, "make a listening file ready to upload and check every question is in it",
+        (["source"], {"help": "the audio file, or the folder of its tracks"}),
+        (["--type"], {"required": True, "choices": list(exam_layout.SECTIONS)}),
+        (["--booklet"], {"action": "append", "help": "booklet JSON: only its listening questions "
+                         "are looked for (without it: all of the exam type); repeat"}),
+        (["--script"], {"action": "append", "help": "listening script JSON; repeat"}),
+        (["--solution"], {"action": "append", "help": "solution JSON with the script; repeat"}),
+        (["--allow-length"], {"metavar": "WHY", "help": "the file is right though its length is "
+                              "not that of an exam"}),
+        (["--out"], {"default": ".upload/audio"}))
     add("set-audio", cmd_set_audio, "attach the listening audio", E,
         (["media"], {}))
     add("audio-marks", cmd_audio_marks, "audio marks of the listening units", E)
@@ -1450,19 +1363,36 @@ def main() -> None:
     add("audio-trim-end", cmd_audio_trim_end,
         "on: each listening unit stops at its end mark; off: it plays to the next unit's start", E,
         (["state"], {"choices": ["on", "off"]}))
-    add("set-audio-marks", cmd_set_audio_marks,
-        "push track-boundary audio marks from merge-audio to the exam", E,
-        (["marks"], {"help": "JSON file produced by merge-audio"}),
-        (["--with-end"], {"action": "store_true",
-                          "help": "also send each track's endMs instead of letting the server trim answering pauses"}),
-        (["--wait"], {"action": "store_true",
-                      "help": "wait for audio analysis before setting marks so the server trims answering pauses"}))
     add("transcribe-audio", cmd_transcribe_audio,
-        "hear the listening audio with Whisper on this Mac, send it, place marks", E,
-        (["audio"], {"help": "the MP3 uploaded as the section audio"}),
-        (["--work"], {"default": ".upload",
-                      "help": "folder for whisper.json (default .upload)"}))
-    add("pages", cmd_pages, "save PDF pages as PNG", (["media"], {}),
+        "hear the listening file of an exam on the web with Whisper here, place its marks", E,
+        (["audio"], {"help": "the MP3 uploaded as the section audio"}))
+    add("cut", cmd_cut, "cut the pictures of a booklet JSON out of its PDF and check them",
+        (["pdf"], {}), (["booklet"], {"help": "booklet JSON with boxes"}),
+        (["--out"], {"default": ".upload/crops"}))
+    PACK = (["folder"], {"nargs": "?", "default": str(PACK_FOLDER),
+                         "help": f"pack folder ({PACK_FOLDER})"})
+    add("pack", cmd_pack, "put everything of an exam in one folder and check it",
+        (["--title"], {"required": True}),
+        (["--type"], {"required": True, "choices": list(exam_layout.SECTIONS)}),
+        (["--partial"], {"action": "store_true",
+                         "help": "a practice set: some question types only, each one whole"}),
+        (["--booklet"], {"action": "append", "required": True, "metavar": "PDF=JSON",
+                         "help": "a booklet JSON and the PDF it was read from; repeat"}),
+        (["--solution"], {"action": "append", "help": "solution JSON; repeat"}),
+        (["--answer-key"], {"action": "append", "help": "answer key JSON; repeat"}),
+        (["--script"], {"action": "append", "help": "listening script JSON; repeat"}),
+        (["--audio"], {"help": "the folder `topik audio` wrote"}),
+        (["--out"], {"dest": "folder", "default": str(PACK_FOLDER), "help": "pack folder"}))
+    add("mix", cmd_mix, "swap whole question types between packs: N packs give N new exams",
+        (["packs"], {"nargs": "+", "help": "pack folders, all of one exam type"}),
+        (["--title"], {"required": True, "help": "the new exams are named TITLE 1, TITLE 2, …"}),
+        (["--out"], {"required": True, "help": "folder for mix-1, mix-2, … and mix.json"}))
+    add("push", cmd_push, "upload a pack as a draft exam; run again to go on after a failure",
+        (["--allow-duplicate"], {"metavar": "WHY", "help": "the same questions of the same file "
+                                 "are on the web already, and the user wants them twice"}), PACK)
+    add("pack-check", cmd_pack_check, "check a pack again; nothing is sent", PACK)
+    PDF = (["pdf"], {"help": "PDF file, or the media id of one on the server (older exams)"})
+    add("pages", cmd_pages, "save PDF pages as PNG", PDF,
         (["--first"], {"type": int}), (["--last"], {"type": int}),
         (["--out"], {"default": "pages"}))
     add("exam", cmd_exam, "save the whole exam JSON", E,
@@ -1480,7 +1410,7 @@ def main() -> None:
     add("crop-flags", cmd_crop_flags, "cut the line of every open ocr_mismatch flag", E,
         (["--out"], {"required": True, "help": "folder for the PNG files"}))
     add("crop", cmd_crop, "cut a box (y0,x0,y1,x1 on 0-1000) out of a PDF page",
-        (["media"], {}), (["page"], {"type": int}), (["box"], {"help": "y0,x0,y1,x1"}),
+        PDF, (["page"], {"type": int}), (["box"], {"help": "y0,x0,y1,x1"}),
         (["--out"], {"default": "crop.png"}))
     add("flags", cmd_flags, "open review flags", E)
     add("resolve", cmd_resolve, "resolve a flag", E, (["flag"], {}),
@@ -1503,7 +1433,12 @@ def main() -> None:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")
     a = p.parse_args()
-    a.fn(a)
+    if a.cmd in IN_ENV:
+        local_env.run_in_env(sys.argv)
+    try:
+        a.fn(a)
+    except (pack.PackError, push.PushError) as e:
+        sys.exit(str(e))
 
 
 if __name__ == "__main__":

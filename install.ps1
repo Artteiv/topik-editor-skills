@@ -108,6 +108,16 @@ if (-not (Test-Python)) {
     }
 }
 
+# Cắt ảnh và nghe file nghe chạy trong môi trường riêng, dựng bằng uv.
+if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+    Write-Host 'Chưa có uv (skill cần để cắt ảnh và nghe file nghe).'
+    if ($Update -or -not (Get-Command winget -ErrorAction SilentlyContinue)) {
+        Write-Warning 'Cài uv theo https://docs.astral.sh/uv/getting-started/installation/'
+    } elseif ((Read-Host 'Cài uv bằng winget? (Y/n)') -notmatch '^[nN]') {
+        winget install --id=astral-sh.uv -e --accept-package-agreements --accept-source-agreements
+    }
+}
+
 Write-Host ''
 if ($Update) { Write-Host 'Đã cập nhật. Skill mới có hiệu lực từ phiên agent mới.' }
 else { Write-Host 'Xong. Đóng hẳn rồi mở lại terminal và ứng dụng Claude/Codex để chúng nhận biến mới.' }
