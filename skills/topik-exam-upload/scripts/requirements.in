@@ -1,0 +1,11 @@
+# Packages of the environment `topik setup` builds. After a change run, here:
+#   uv pip compile requirements.in --universal --python-version 3.12 \
+#     --override requirements.override --exclude-newer <two weeks ago> \
+#     --generate-hashes -o requirements.lock
+pypdfium2
+pillow
+numpy
+imageio-ffmpeg
+huggingface-hub
+mlx-whisper; sys_platform == "darwin" and platform_machine == "arm64"
+faster-whisper; sys_platform != "darwin" or platform_machine != "arm64"

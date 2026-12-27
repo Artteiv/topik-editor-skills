@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Command-line client of the TOPIK exam API for the topik-exam-upload skill.
 
-Python 3.10+, standard library only. Talks to one environment: local, dev or
+Python 3.10+. This file needs the standard library only; the commands of
+IN_ENV (pages, pictures, audio) run with the Python `topik setup` builds
+(local_env.py). Talks to one environment: local, dev or
 production. The exam folder's .upload/env (written by `topik use`) picks it,
 else TOPIK_ENV, else dev. Each has its own token, TOPIK_API_TOKEN_<ENV>, read
 from the environment or from ~/.config/topik/agent.env (written by the
@@ -34,6 +36,8 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+import local_env
 
 # Page share (of 1000) kept around a crop box: about one line above and below.
 CROP_PAD = 30
@@ -296,6 +300,19 @@ def norm(text: str | None) -> str:
 def cmd_whoami(a):
     me = data(request("GET", "/v1/auth/me"))
     out({"env": target_env(), "api": base(), **me})
+
+
+def cmd_setup(a):
+    local_env.setup()
+    cmd_doctor(a)
+
+
+def cmd_doctor(a):
+    lacking = local_env.missing()
+    out({"ok": not lacking, "missing": lacking, "folder": str(local_env.home())})
+    if lacking:
+        print(local_env.SETUP_HINT, file=sys.stderr)
+        sys.exit(1)
 
 
 def cmd_use(a):
@@ -1399,6 +1416,8 @@ def main() -> None:
         sp.set_defaults(fn=fn)
 
     E = (["exam"], {"help": "exam id"})
+    add("setup", cmd_setup, "build the Python environment of the local commands, once per machine")
+    add("doctor", cmd_doctor, "check that environment, list what is missing")
     add("whoami", cmd_whoami, "check the token: role must be editor")
     add("use", cmd_use, "pin this exam folder to an environment",
         (["env"], {"choices": ENVS}))
