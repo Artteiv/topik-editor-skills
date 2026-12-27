@@ -124,8 +124,12 @@ def level(samples: np.ndarray, rate: int) -> tuple[np.ndarray, float]:
     for the whole file, less when it would push the highest peak too far."""
     lufs, peak = loudness(samples, rate)
     gain = round(min(TARGET_LUFS - lufs, PEAK_DBFS - peak), 2)
+    return amplify(samples, gain), gain
+
+
+def amplify(samples: np.ndarray, gain: float) -> np.ndarray:
     scaled = np.rint(samples.astype(np.float32) * 10 ** (gain / 20))
-    return np.clip(scaled, -32768, 32767).astype(np.int16), gain
+    return np.clip(scaled, -32768, 32767).astype(np.int16)
 
 
 def write_mp3(samples: np.ndarray, target: Path) -> None:
@@ -343,6 +347,7 @@ def check_audio(source: Path, exam_type: str, units: list[dict], work: Path,
     else:
         verdict = "pass" if all(m["checked"] for m in marks) else "listen"
     report = {"verdict": verdict, "type": exam_type, "questions": layout.spans(numbers),
+              "source": str(source.resolve()), "sourceId": kept["source"],
               "problems": problems, "file": str(work / "listening.mp3"), "sha256": kept["sha256"],
               "size": kept["size"], "durationMs": kept["durationMs"], "gainDb": kept["gainDb"],
               "allowLength": allow_length, "marks": marks}

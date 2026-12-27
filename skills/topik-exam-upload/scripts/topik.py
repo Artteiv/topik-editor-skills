@@ -939,6 +939,15 @@ def cmd_pack_check(a):
         sys.exit(1)
 
 
+def cmd_mix(a):
+    """N packs in, N new exams out; each is pushed like any pack."""
+    import mix
+    result = mix.mix([Path(f) for f in a.packs], Path(a.out), a.title)
+    out(result)
+    if any(e["errors"] or e["audio"] == "stop" for e in result["exams"]):
+        sys.exit(1)
+
+
 def cmd_exam(a):
     e = data(request("GET", f"/v1/admin/exams/{a.exam}"))
     Path(a.out).write_text(json.dumps(e, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -1283,7 +1292,8 @@ def cmd_call(a):
 
 
 # Commands that draw pages, cut pictures or read audio (see local_env.py).
-IN_ENV = {"pages", "crop", "crop-flags", "cut", "audio", "transcribe-audio", "pack", "push"}
+IN_ENV = {"pages", "crop", "crop-flags", "cut", "audio", "transcribe-audio", "pack", "push",
+          "mix"}
 
 
 def main() -> None:
@@ -1370,6 +1380,10 @@ def main() -> None:
         (["--answer-key"], {"action": "append", "help": "answer key JSON; repeat"}),
         (["--script"], {"action": "append", "help": "listening script JSON; repeat"}),
         (["--audio"], {"help": "the folder `topik audio` wrote"}), PACK)
+    add("mix", cmd_mix, "swap whole question types between packs: N packs give N new exams",
+        (["packs"], {"nargs": "+", "help": "pack folders, all of one exam type"}),
+        (["--title"], {"required": True, "help": "the new exams are named TITLE 1, TITLE 2, …"}),
+        (["--out"], {"required": True, "help": "folder for mix-1, mix-2, … and mix.json"}))
     add("push", cmd_push, "upload a pack as a draft exam; run again to go on after a failure",
         (["--allow-duplicate"], {"metavar": "WHY", "help": "the same questions of the same file "
                                  "are on the web already, and the user wants them twice"}), PACK)

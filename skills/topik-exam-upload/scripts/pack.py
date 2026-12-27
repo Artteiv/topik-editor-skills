@@ -110,28 +110,36 @@ def build(folder: Path, exam_type: str, title: str, scope: str,
 
     fresh(folder)
     documents, pictures = [], {}
-    for i, (pdf, booklet) in enumerate(contents, 1):
+    for pdf, booklet in contents:
         boxes = []
         for cut in pages.cut_boxes(booklet["boxes"], pdf, folder / "pictures"):
             pictures[cut["file"]] = {k: cut[k] for k in ("sha256", "size", "problems")}
             boxes.append({k: cut[k] for k in ("page", "target", "option", "box_2d", "file")})
         booklet["boxes"] = boxes
+        documents.append({"sha256": pages.sha256(pdf), "name": pdf.name,
+                          "pages": pages.page_count(pdf), "path": str(pdf)})
+    save(folder, {"title": title, "type": exam_type, "scope": scope}, documents,
+         [booklet for _, booklet in contents], joined, pictures, audio)
+
+
+def save(folder: Path, info: dict, documents: list[dict], booklets: list[dict],
+         files: dict[str, dict], pictures: dict[str, dict], audio: Path | None) -> None:
+    """The files of a pack whose pictures are in place already."""
+    listed = []
+    for i, (document, booklet) in enumerate(zip(documents, booklets), 1):
         name = f"booklet-{i}.json"
         write(folder / name, booklet)
-        documents.append({"sha256": pages.sha256(pdf), "name": pdf.name,
-                          "pages": pages.page_count(pdf), "path": str(pdf), "booklet": name})
-    files = {}
-    for role, value in joined.items():
-        files[role] = f"{role}.json"
-        write(folder / files[role], value)
+        listed.append({**document, "booklet": name})
+    for role, value in files.items():
+        write(folder / f"{role}.json", value)
     if audio:
         (folder / "audio").mkdir()
         for name in AUDIO_FILES:
             shutil.copy2(audio / name, folder / "audio" / name)
     # Last: a folder without it was not finished.
     write(folder / "pack.json", {
-        "title": title, "type": exam_type, "scope": scope, "documents": documents,
-        "files": files, "pictures": pictures, "audio": "audio" if audio else None})
+        **info, "documents": listed, "files": {role: f"{role}.json" for role in files},
+        "pictures": pictures, "audio": "audio" if audio else None})
 
 
 # ---------------------------------------------------------------- reading
