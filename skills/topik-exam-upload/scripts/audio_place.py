@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import re
+import statistics
 from difflib import SequenceMatcher
 
 NUMBER = re.compile(r"^\s*(\d{1,2})\s*번")
@@ -104,12 +105,15 @@ def events(segments: list[dict]) -> tuple[list[dict], list[dict]]:
     return numbers, speech
 
 
-def long_pauses(silences: list[list[int]]) -> list[list[int]]:
-    """Answering pauses: silences about as long as the longest ones."""
+def long_pauses(silences: list[list[int]], questions: int) -> list[list[int]]:
+    """Answering pauses: silences about as long as the longest ones. There is
+    one per question, so in a practice set of three only the three longest
+    count."""
     if not silences:
         return []
     lengths = sorted((b - a for a, b in silences), reverse=True)
-    typical = (lengths[9] + lengths[10]) / 2 if len(lengths) >= 20 else lengths[0]
+    n = min(20, questions)
+    typical = statistics.median(lengths[:n]) if len(lengths) >= n else lengths[0]
     return [s for s in silences if s[1] - s[0] >= 0.7 * typical]
 
 
@@ -160,8 +164,8 @@ def place(segments: list[dict], silences: list[list[int]], units: list[dict],
     """One mark per unit [{from, to, transcript}], in their order: {from, to,
     startMs, endMs, checked, reasons}; startMs is None for one not found."""
     numbers, speech = events(segments)
-    pauses = long_pauses(silences)
     wanted = unit_numbers(units)
+    pauses = long_pauses(silences, len(wanted))
     heard = assign_numbers(numbers, wanted)
     marks: list[dict] = []
     floor = 0  # nothing of the next unit is before this

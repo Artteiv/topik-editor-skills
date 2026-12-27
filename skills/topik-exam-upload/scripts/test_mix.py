@@ -49,7 +49,7 @@ class MixTests(unittest.TestCase):
     def origins(self, k):
         """{(area, number): name of the exam it came from} of new exam k."""
         found = {}
-        for _, g, q in packs.Pack(self.root / f"out/mix-{k}/pack").questions():
+        for _, g, q in packs.Pack(self.root / f"out/mix-{k}/.upload/pack").questions():
             self.assertNotIn((g["area"], q["number"]), found)
             found[g["area"], q["number"]] = q["stem"].split()[0]
         return found
@@ -76,7 +76,7 @@ class MixTests(unittest.TestCase):
             path.write_text(json.dumps(key))
             return path.parent
         self.mix(rows("A", 1), rows("B", 2))
-        mixed, origins = packs.Pack(self.root / "out/mix-1/pack"), self.origins(1)
+        mixed, origins = packs.Pack(self.root / "out/mix-1/.upload/pack"), self.origins(1)
         answers = mixed.files["answer_key"]["answers"]
         self.assertEqual(len(answers), 104)
         for r in answers:
@@ -105,7 +105,7 @@ class MixTests(unittest.TestCase):
         (a / "pictures/p.png").write_bytes(b"png")
         packs.write(a.parent / "media.json", {"9" * 64: "media-7", "8" * 64: "media-8"})
         self.mix(a, self.exam("B"))
-        first, second = (self.root / f"out/mix-{k}" for k in (1, 2))
+        first, second = (self.root / f"out/mix-{k}/.upload" for k in (1, 2))
         self.assertEqual((first / "pack/pictures/p.png").read_bytes(), b"png")
         self.assertEqual(packs.read(first / "media.json"), {"9" * 64: "media-7"})
         self.assertEqual(list((second / "pack/pictures").iterdir()), [])
@@ -139,6 +139,31 @@ class MixTests(unittest.TestCase):
         (b / "booklet-1.json").write_text(json.dumps(booklets[1]))
         self.assertEqual(self.mix(a, b)["same_questions"],
                          ["B 듣기 2 is the same question as A 듣기 2"])
+
+    def test_cuts_at_the_last_answering_pause_of_a_border(self):
+        """Pauses as round 35 has them (ms after the last word before the
+        border): 12 s after one question, 20 and 25 s after a pair, and short
+        ones inside the instruction that follows."""
+        single_border = [(-300, 12100), (12900, 14000), (19400, 20500), (22300, 24800)]
+        pair_border = [(-300, 2000), (3100, 23200), (24300, 49700), (50500, 51700)]
+        ends = {3: 100_000, 22: 300_000}
+        silences = [[ends[3] + a, ends[3] + b] for a, b in single_border]
+        silences += [[ends[22] + a, ends[22] + b] for a, b in pair_border]
+        mark = lambda a, b, start, end: {"from": a, "to": b, "startMs": start, "endMs": end}
+        marks = [mark(1, 3, 5000, ends[3]), mark(21, 22, ends[3] + 24500, ends[22]),
+                 mark(23, 24, ends[22] + 49700, 400_000)]
+        folder = self.root / "audio"
+        folder.mkdir()
+        packs.write(folder / "heard.json", {"silences": silences})
+        packs.write(folder / "report.json", {"marks": marks, "durationMs": 430_000})
+        source = mock.Mock(audio=folder, title="A")
+        blocks = [("listening", *run) for run in self.RUNS]
+        self.assertEqual(mix.cuts(source, blocks),
+                         [(0, 105_900), (105_900, 337_000), (337_000, 430_000)])
+        # Nothing longer than a breath: not a place to cut.
+        packs.write(folder / "heard.json", {"silences": silences[1:]})
+        with self.assertRaisesRegex(packs.PackError, "between questions 3 and 21"):
+            mix.cuts(source, blocks)
 
     RUNS = [(1, 3), (21, 22), (23, 24)]
 
@@ -198,15 +223,15 @@ class MixTests(unittest.TestCase):
 
         self.assertEqual([(e["audio"], e["errors"]) for e in result["exams"]], [("pass", 0)] * 2)
         for k, (_, length) in enumerate(joined, 1):
-            report = packs.read(self.root / f"out/mix-{k}/pack/audio/report.json")
+            report = packs.read(self.root / f"out/mix-{k}/.upload/pack/audio/report.json")
             self.assertAlmostEqual(report["durationMs"], length, delta=60)
             # Every mark is where a sound really starts in the joined file; a
             # pair is marked at the end of the pause, a question just before.
-            silences = packs.read(self.root / f"out/mix-{k}/pack/audio/heard.json")["silences"]
+            silences = packs.read(self.root / f"out/mix-{k}/.upload/pack/audio/heard.json")["silences"]
             for m in report["marks"]:
                 sound = m["startMs"] + (audio_place.LEAD if m["from"] == m["to"] else 0)
                 self.assertLess(min(abs(sound - b) for _, b in silences), 60)
-        self.assertFalse((self.root / "out/mix-1/joined.flac").exists())
+        self.assertFalse((self.root / "out/mix-1/.upload/joined.flac").exists())
 
 
 if __name__ == "__main__":

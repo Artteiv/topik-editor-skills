@@ -100,6 +100,28 @@ class AudioCheckTests(unittest.TestCase):
         report = self.check(recording, [(21, 22), (23, 24)])
         self.assertEqual((report["verdict"], report["questions"]), ("pass", "21-24"))
 
+    def test_the_answering_pauses_of_a_short_file(self):
+        """Three questions: every other silence is a breath, one of them right
+        after the number. The same numbers as the server's own test."""
+        said = "안녕하세요 오늘 회의는 세 시에 시작합니다"
+        silences = [[1000 + i * 3000, 2800 + i * 3000] for i in range(18)]
+        segments, wanted = [], []
+        for n in (1, 2, 3):
+            at = 40_000 + n * 20_000
+            for text, start, end in ((f"{n}번", at, at + 700), (said, at + 3100, at + 6000)):
+                parts = text.split(" ")
+                step = (end - start) / len(parts)
+                segments.append({"startMs": start, "endMs": end, "text": text, "avgLogprob": -0.2,
+                                 "words": [{"word": f" {w}", "startMs": round(start + k * step),
+                                            "endMs": round(start + (k + 1) * step)}
+                                           for k, w in enumerate(parts)]})
+            silences += [[at + 700, at + 3100], [at + 6000, at + 20_000]]
+            wanted.append({"from": n, "to": n, "transcript": said})
+        self.assertEqual(
+            [(m["startMs"], m["endMs"], m["checked"])
+             for m in audio_place.place(segments, silences, wanted)],
+            [(39_700 + n * 20_000, 46_300 + n * 20_000, True) for n in (1, 2, 3)])
+
     def test_a_question_that_is_not_there(self):
         recording = Recording(2.0, *single(1), *single(3))
         report = self.check(recording, [(1, 1), (2, 2), (3, 3)])

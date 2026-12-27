@@ -2,42 +2,63 @@
 
 Gốc là địa chỉ API của môi trường đang dùng (`topik use`, xem SKILL.md bước 0): `dev` lấy `api_url` trong `https://topik-web.artteiv.workers.dev/api-config.json`, `local` là `http://localhost:3847`. Mọi route gửi `Authorization: Bearer <token của môi trường đó>`. Thành công trả `{"status": true, "data": …}`, lỗi trả `{"message", "statusCode"}`; `message` là mã (`media_not_in_group`) hoặc mảng câu lỗi. Trường lạ bị từ chối với `400 property X should not exist`. Danh sách đủ route: `GET /docs-json` (OpenAPI).
 
-`scripts/topik.py` gọi sẵn các route dưới đây. Route không có lệnh riêng thì gọi bằng `topik call <METHOD> <path> [--body file.json]`.
+`topik push` gọi mọi route của việc tải lên, theo thứ tự ở bảng thứ nhất. Các lệnh khác gọi route ở bảng thứ hai. Route không có lệnh riêng thì gọi bằng `topik call <METHOD> <path> [--body file.json]`.
+
+**`topik push` gọi lần lượt:**
+
+| Việc | Route |
+|---|---|
+| Câu của đúng file PDF này đã có trong kho chưa | `GET /v1/admin/source-documents/{sha256}/patterns` |
+| Gửi ảnh trang để server đọc chữ (OCR). Tối đa 15 trang một lần, một file TIFF nhiều trang. Server lưu chữ, không lưu ảnh | `PUT /v1/admin/source-documents/{sha256}/pages` multipart `file`, `name` (tên PDF), `pages` (tổng số trang của PDF), `numbers` (`2,3,4`) |
+| Tải ảnh đã cắt, file nghe | `POST /v1/media/uploads` `{fileName, size}` → `PUT` file lên `url` (không gửi token) → `POST /v1/media/uploads/{uploadId}/complete` `{fileName}` |
+| Tạo đề nháp; `scope` là `full` (cả đề) hoặc `partial` (bộ câu luyện) | `POST /v1/admin/exams` `{title, type, scope}` |
+| Gửi nội dung (tối đa 10 file một lần) | `POST /v1/admin/exams/{id}/imports` `{files: [{role, result, formatVersion, document?}]}`. File `booklet` kèm `document` `{sha256, name, pages}`; mỗi khung ảnh trong `boxes` có `media_id` thay cho `box_2d` |
+| Gắn file nghe, gửi kết quả nghe, đặt mốc | `PUT …/sections/{sectionId}/audio` `{audioMediaId}`, `PUT /v1/admin/audio-transcriptions/{mediaId}` `{provider, model, words, segments}`, `POST …/audio-marks/auto` `{mediaId}` |
+
+**Lệnh lẻ:**
 
 | Việc | Route | Lệnh |
 |---|---|---|
 | Kiểm token | `GET /v1/auth/me` | `whoami` |
 | Tìm đề | `GET /v1/admin/exams?q=` | `find-exam` |
-| Tạo đề | `POST /v1/admin/exams` `{title, type}` | `create-exam` |
 | Xoá đề nháp do token này tạo | `DELETE /v1/admin/exams/:id` | `delete-exam` |
-| Tải file (pdf ≤ 50 MB, mp3 ≤ 200 MB, ảnh ≤ 5 MB) | `POST /v1/media/uploads` `{fileName, size}` → `PUT` file lên `url` (không gửi token) → `POST /v1/media/uploads/{uploadId}/complete` `{fileName}` | `upload` |
+| Tải một file lẻ, ví dụ ảnh cắt lại (mp3 ≤ 200 MB, ảnh ≤ 5 MB) | như bảng trên | `upload` |
 | Định dạng JSON (prompt, schema, version) | `GET /v1/admin/imports/formats` | `formats` |
-| Gắn PDF đề, gửi JSON (tối đa 10 file) | `POST /v1/admin/exams/{id}/imports` `{files: [{role, mediaId, read: false}]}` hoặc `{files: [{role, result, formatVersion, mediaId?}]}` | `import` |
 | Trạng thái lần nhập | `GET /v1/admin/exams/{id}/imports/latest` | `job` |
-| Nối thư mục track lẻ thành 1 MP3 CBR + xuất file mốc track (chạy local, dùng `ffmpeg`) | *(local)* | `merge-audio` |
-| Gắn audio Nghe | `PUT /v1/admin/exams/{id}/sections/{sectionId}/audio` `{audioMediaId}` | `set-audio` |
 | Mốc audio | `GET /v1/admin/exams/{id}/sections/{sectionId}/audio-marks` | `audio-marks` |
 | Đặt lại mốc audio tự động (ví dụ sau khi bổ sung `transcript`) | `POST /v1/admin/exams/{id}/sections/{sectionId}/audio-marks/auto` `{mediaId}` | `auto-audio-marks` |
 | Xuất đoạn STT đã nghe theo từng đơn vị Nghe thiếu `transcript` | `GET /v1/admin/audio-transcriptions/{mediaId}/segments` + `GET …/audio-marks` | `listening-stt` |
 | Bật, tắt cắt đuôi theo mốc cuối (ghi lại mốc của cả phần) | `PUT /v1/admin/exams/{id}/sections/{sectionId}/audio-trim-end` `{audioTrimEnd}` | `audio-trim-end on\|off` |
-| Đẩy mốc audio từ file của `merge-audio` | `PUT /v1/admin/exams/{id}/sections/{sectionId}/audio-marks` `{mediaId, kind, id, startMs, endMs?, status: "manual"}` | `set-audio-marks` |
-| Nghe audio bằng Whisper trên máy (mlx-whisper), gửi kết quả, đặt lại mốc | `PUT /v1/admin/audio-transcriptions/{mediaId}` `{provider, model, words, segments}` rồi `POST …/audio-marks/auto` `{mediaId}` | `transcribe-audio` |
-| Số trang, ảnh trang PDF | `GET /v1/media/{id}/pages`, `GET /v1/media/{id}/pages/{n}` | `pages` |
+| Nghe bằng máy này file nghe của đề đã có trên web, gửi kết quả, đặt lại mốc | `PUT /v1/admin/audio-transcriptions/{mediaId}` rồi `POST …/audio-marks/auto` | `transcribe-audio` |
 | Cả đề (kèm rà câu trắc nghiệm + Viết 51–54 còn thiếu nội dung) | `GET /v1/admin/exams/{id}` | `exam`, `text`, `answers`, `gaps` |
 | Cờ đang mở | `GET /v1/admin/exams/{id}/flags` | `flags` |
 | Đóng cờ | `POST /v1/admin/exams/{id}/flags/{flagId}/resolve` `{resolution}` | `resolve` |
 | Sửa nhóm và câu | `PUT /v1/admin/exams/{id}/groups/{groupId}` | `save-group` |
 | Chữ trong ảnh | `PATCH /v1/admin/exams/{id}/groups/{groupId}/images/{mediaId}` `{text}` | `image-text` |
+| Thay ảnh cắt sai | cùng route, `{mediaId: "<id ảnh mới>"}` | `call` (xem [Thay ảnh](#thay-ảnh)) |
 | Duyệt nhóm | `POST /v1/admin/exams/{id}/groups/{groupId}/confirm` | `confirm` |
 | Còn gì chặn xuất bản | `GET /v1/admin/exams/{id}/checklist` | `checklist` |
 | Phiếu chấm câu Viết 53, 54 | `GET/PUT /v1/admin/questions/{id}/writing-guide` | `writing-guide` |
 
 ## Vai trò file khi nhập (`role`)
 
-- `booklet`: đề PDF. Gắn trước, một mình, bằng `read: false` (`--attach`). JSON đề sau đó gửi kèm `mediaId` của PDF đã gắn (`--booklet <id>`): server cắt ảnh từ PDF này và so chữ với OCR của nó.
-- `solution`: cuốn giải (bảng đáp án, lời thoại, lời giải, bản dịch, bảng từ, bài mẫu Viết). JSON theo kind `solution`, gửi nhiều cụm trang trong một lần được. Chỉ gửi được sau khi PDF đề đã gắn (`bookletReady`).
+- `booklet`: nội dung đề. Mỗi PDF gốc một file; đề trộn có nhiều file `booklet`, mỗi file một `document`.
+- `solution`: cuốn giải (bảng đáp án, lời thoại, lời giải, bản dịch, bảng từ, bài mẫu Viết), theo từng cụm trang. Các cụm gửi cùng một lần thì được gộp (câu ở hai cụm giữ bản dài hơn).
 - `answer_key`, `script`: khi đáp án hoặc lời thoại là file riêng.
-- Gửi PDF không kèm JSON (không `--attach`) là để web đọc bằng Gemini: script từ chối, trừ khi có `--model-read` (chỉ khi người dùng cho phép). `--attach` đi một mình; mỗi lệnh một JSON đề.
+- Nội dung đã vào đề thì gửi lại không ghi đè, chỉ sinh cờ `field_conflict` ở chỗ khác: sửa bằng `save-group`.
+
+Đề tải kiểu cũ (PDF nằm trên web) vẫn sửa được bằng `import`, `job`, và `pages`, `crop` nhận media id của PDF. Đề mới không dùng tới.
+
+## Thay ảnh
+
+Ảnh đã gửi bị cắt lẹm hay cắt nhầm: sửa `box_2d` trong `.upload/booklet-<phần>.json`, `topik cut` lại, xem ảnh, rồi:
+
+```bash
+topik upload .upload/cut/<file>.png      # → media id mới
+topik call PATCH /v1/admin/exams/<exam>/groups/<group>/images/<id ảnh cũ> --body .upload/image.json
+```
+
+với `.upload/image.json` là `{"mediaId": "<id ảnh mới>"}`. Chữ của ảnh cũ được giữ.
 
 ## Sửa nhóm
 
@@ -117,8 +138,8 @@ Cùng route `save-group`. Câu 21 thiếu lời giải, bản dịch câu hỏi 
 | `run_mismatch`, `read_only_once` | Chỉ có khi web đọc bằng Gemini (hai lần đọc khác nhau, nhóm chỉ một lần đọc có) | Xem trang của nhóm, sửa nếu sai, rồi đóng cờ |
 | `field_conflict` | Lần nhập sau khác nội dung đang có | So với ảnh trang |
 | `missing_underline` | Câu hỏi về phần gạch chân mà chưa có `<u>` | Thêm đúng đoạn sách gạch |
-| `image_missing` | JSON đề không có khung cho ảnh này (server không tự tìm) | Khoanh khung, kiểm bằng `topik crop`, gửi lại JSON chỉ của nhóm đó kèm `boxes` (ảnh trống thì được điền). Chữ của ảnh còn nằm ở đoạn văn thì bỏ bằng `save-group`. Rồi đóng `kept` nếu cờ chưa tự đóng |
-| `image_box` | Khung ảnh có thể lệch | Xem trang; sửa bằng `PATCH …/images/{mediaId}` `{box}` |
+| `image_missing` | Câu cần ảnh mà không có (gói đã qua `topik pack` thì không gặp) | Khoanh khung, `topik cut`, `topik upload`, rồi gắn bằng `save-group` (`group.imageMediaId`, hoặc `options` đủ 4 phương án với `mediaId`). Chữ của ảnh còn nằm ở đoạn văn thì bỏ bằng `save-group`. Rồi đóng `kept` nếu cờ chưa tự đóng |
+| `image_box` | Khung ảnh có thể lệch | Xem trang; lệch thật thì [thay ảnh](#thay-ảnh) |
 | `script_mismatch` | Lời thoại không khớp audio hay đề | Xem trang lời thoại |
 | `points_mismatch` | Điểm in khác điểm theo thể thức | Theo thể thức, ghi nhật ký |
 | `incomplete_group`, `unit_rejected`, `structure_changed` | Nhóm thiếu câu, không ghi được, đổi cấu trúc | Đọc `message`; không tự sửa được thì ghi "Cần người xem" |
@@ -133,12 +154,13 @@ Cùng route `save-group`. Câu 21 thiếu lời giải, bản dịch câu hỏi 
 
 `error` chặn xuất bản: `open_flags`, `unconfirmed_group`, `import_running`, `read_two_missing`, `empty_section`, `missing_slot`, `points_total`, `draft_question`, `writing_ungradable`, `writing_guide_unreviewed`. `warning`: `group_missing_audio`, `audio_marks_missing`, `audio_marks_unreviewed`.
 
-`missing_slot` (đề còn câu trống): đọc lại đúng trang của chỗ trống, gửi JSON của nhóm đó, theo bước 3d của `SKILL.md`. Vẫn còn thì ghi "Cần người xem", không tự tạo câu. `read_two_missing` chỉ có khi web đọc bằng Gemini.
+`missing_slot` (đề còn câu trống): đọc lại đúng trang của chỗ trống, sửa gói và gửi lại, theo bước 3f của `SKILL.md`. Vẫn còn thì ghi "Cần người xem", không tự tạo câu. `read_two_missing` chỉ có khi web đọc bằng Gemini.
 
 `writing_guide_unreviewed` (phiếu chấm 53, 54 chưa duyệt) luôn còn sau khi bạn xong: duyệt phiếu là việc của người, token bị từ chối.
 
 ## Giới hạn
 
+- Bộ đọc chữ của Google nhận ít lượt mỗi phút: `503 ocr_unavailable` khi gửi ảnh trang thì script tự chờ rồi gửi lại.
 - Tải file: 300 lần mỗi 15 phút. `429` kèm `Retry-After`: script tự chờ.
 - `403 insufficient_role`: route cần quyền admin, đừng thử vòng.
 - `403 api_token_not_allowed`: xuất bản, ẩn đề, gọi lượt Gemini bóc từ trên server, duyệt từ AI, xuất bản bộ từ. Đó là việc của người.

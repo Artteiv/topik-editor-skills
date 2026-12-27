@@ -128,6 +128,17 @@ if ! py_ok; then
     echo "Cảnh báo: chưa gọi được python3 bản 3.10+. Cài từ https://www.python.org/downloads/ rồi mở terminal mới, chạy: python3 --version" >&2
 fi
 
+# Cắt ảnh và nghe file nghe chạy trong môi trường riêng, dựng bằng uv.
+if ! command -v uv >/dev/null; then
+  echo "Chưa có uv (skill cần để cắt ảnh và nghe file nghe)."
+  if ! $update && command -v brew >/dev/null; then
+    read -r -p "Cài uv bằng Homebrew? (Y/n): " ans
+    case $ans in [nN]*) ;; *) brew install uv && hash -r ;; esac
+  fi
+  command -v uv >/dev/null ||
+    echo "Cảnh báo: chưa có uv. Cài theo https://docs.astral.sh/uv/getting-started/installation/" >&2
+fi
+
 echo
 if $update; then
   echo "Đã cập nhật. Skill mới có hiệu lực từ phiên agent mới."

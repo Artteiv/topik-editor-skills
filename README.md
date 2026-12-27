@@ -1,6 +1,6 @@
 # topik-exam-upload
 
-Bộ 3 skill để agent (Claude Code, Codex, Antigravity / `agy`) tải một đề luyện thi TOPIK từ thư mục PDF và MP3 lên web luyện thi TOPIK qua API và hoàn thiện trọn bước hậu kỳ (dựng lời thoại Nghe từ STT, bổ sung lời giải/bản dịch cho cả câu Viết 51–54, bóc từ và rà lọc bộ từ nháp). **Người xuất bản đề và bộ từ.**
+Bộ 3 skill để agent (Claude Code, Codex, Antigravity / `agy`) đọc một đề luyện thi TOPIK từ thư mục PDF và MP3, cắt ảnh và kiểm file nghe ngay trên máy, rồi tải lên web luyện thi TOPIK qua API (PDF không được tải lên) và hoàn thiện trọn bước hậu kỳ (dựng lời thoại Nghe từ STT, bổ sung lời giải/bản dịch cho cả câu Viết 51–54, bóc từ và rà lọc bộ từ nháp). **Người xuất bản đề và bộ từ.**
 
 ## Cài
 
@@ -31,7 +31,12 @@ cp -R skills/topik-exam-upload skills/topik-vocab-extraction skills/topik-exam-p
 cp -R skills/topik-exam-upload skills/topik-vocab-extraction skills/topik-exam-postprocess ~/.gemini/config/skills/
 ```
 
-Cần Python 3.10 trở lên. Script chỉ dùng thư viện chuẩn.
+Cần Python 3.10 trở lên để gọi API. Cắt ảnh và xử lý file nghe cần thêm một môi trường riêng, dựng một lần cho mỗi máy:
+
+1. Cài [uv](https://docs.astral.sh/uv/getting-started/installation/) (macOS: `brew install uv`; Windows: `winget install --id=astral-sh.uv -e`).
+2. Chạy `python3 <thư mục skill>/topik-exam-upload/scripts/topik.py setup`, hoặc để agent tự chạy. Tải khoảng 2 GB (thư viện và mô hình nghe Whisper) vào `~/.local/share/topik/`. Chạy lại không tải lại. Kiểm bằng `topik.py doctor`.
+
+Máy Mac chip Apple nghe một phần Nghe chừng 5 phút. Máy khác dùng CPU nên chậm hơn.
 
 **Codex:** sandbox mặc định của Codex chặn mạng, nên lệnh gọi API bị chặn hoặc phải bấm duyệt từng lần. Để agent tự chạy tới khi xong, thêm vào `~/.codex/config.toml` (Windows: `%USERPROFILE%\.codex\config.toml`) rồi mở lại Codex:
 
@@ -76,11 +81,14 @@ Bản cài trước ngày 03/12/2026 chưa có lệnh này trong skill: chạy t
 
 Nói với agent, ví dụ: "Tải đề trong thư mục `~/Đề/hot-topik-2020/test-02` lên web, đây là HOT TOPIK đỏ 2020 Đề 02. Thiếu lời giải hay bản dịch thì tự viết. Tôi không trả lời được trong lúc bạn làm". Agent ghi mọi việc đã làm vào `upload-log.md` trong thư mục đề, rồi báo còn thiếu gì và đã tự quyết gì.
 
+Tải riêng vài dạng câu vào kho (bộ câu luyện): "Tải câu Nghe 1–3 của đề trong thư mục này". Trộn đề: "Trộn ba đề 2020-01, 2020-02, 2020-03 thành ba đề mới".
+
 ## Thư mục
 
 - `skills/topik-exam-upload/SKILL.md`: quy trình tải đề từ PDF và MP3.
 - `skills/topik-vocab-extraction/SKILL.md`: bóc từ vựng của đề sau khi tải và lọc bộ từ nháp (`scripts/topik_vocab.py`).
 - `skills/topik-exam-postprocess/SKILL.md`: quy trình hậu kỳ trọn gói cho đề đã có trên server (dựng `transcript` Nghe từ STT, điền `gaps` 51–54, bóc từ, rà lọc bộ từ nháp).
 - `skills/topik-exam-upload/reference/`: route API, mẫu nhật ký.
-- `skills/topik-exam-upload/scripts/topik.py`: client dòng lệnh của API.
+- `skills/topik-exam-upload/scripts/topik.py`: mọi lệnh. Phần làm trên máy nằm ở các file cạnh nó: `pages.py` (ảnh trang, cắt ảnh), `audio_check.py` và `audio_place.py` (file nghe, mốc từng câu), `pack.py` (gói đề), `mix.py` (trộn đề), `push.py` (gửi gói).
+- Test: `cd skills/topik-exam-upload/scripts && ~/.local/share/topik/venv/bin/python -m unittest`.
 - `tests/`: kịch bản thử skill với agent.

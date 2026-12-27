@@ -28,6 +28,7 @@ from pack import Pack, PackError
 from push import Store
 
 Block = tuple[str, int, int]  # skill, first number, last number
+PAUSE_MIN = 4000  # an answering pause; those inside an instruction are 1 to 2.5 s
 
 
 def blocks(sources: list[Pack]) -> list[Block]:
@@ -166,21 +167,26 @@ def usual_points(mixed: Pack) -> list[str]:
 
 def cuts(source: Pack, listening: list[Block]) -> list[tuple[int, int]]:
     """[start, end] in ms of each block in the pack's file: the borders are
-    the middle of the last answering pause before the next block."""
+    the middle of the last answering pause before the next block.
+
+    How long that pause is depends on the question type (12 s after one
+    question, 25 s after a pair), so it is told from the short ones around it
+    in the same gap. A pair has two: one for each of its questions."""
     report = packs.read(source.audio / "report.json")
-    pauses = audio_place.long_pauses(packs.read(source.audio / "heard.json")["silences"])
+    silences = packs.read(source.audio / "heard.json")["silences"]
     marks = report["marks"]
     borders = [0]
     for (_, _, last), (_, first, _) in zip(listening, listening[1:]):
         before = next(m for m in marks if m["to"] == last)
         after = next(m for m in marks if m["from"] == first)
-        found = [(a, b) for a, b in pauses
-                 if before["endMs"] is not None and a >= before["endMs"] - 1500
-                 and b <= after["startMs"] + 1000]
-        if not found:
+        gap = [(a, b) for a, b in silences
+               if before["endMs"] is not None and a >= before["endMs"] - 1500
+               and b <= after["startMs"] + 1000]
+        longest = max((b - a for a, b in gap), default=0)
+        if longest < PAUSE_MIN:
             raise PackError(f"{source.title}: no answering pause between questions {last} and "
                             f"{first}, the listening file cannot be cut there")
-        a, b = found[-1]
+        a, b = [(a, b) for a, b in gap if b - a >= 0.6 * longest][-1]
         borders.append((a + b) // 2)
     borders.append(report["durationMs"])
     return list(zip(borders, borders[1:]))
@@ -215,8 +221,9 @@ def join_recording(plan: list[tuple[Block, Pack]], recordings: dict[Pack, np.nda
 # ---------------------------------------------------------------- all of them
 
 def mix(folders: list[Path], out: Path, title: str, listen=audio_check.whisper) -> dict:
-    """The new packs in out/mix-1 …, and out/mix.json that says what came
-    from where."""
+    """The new exams in out/mix-1 …, each laid out like the folder of any exam
+    (.upload/pack, .upload/audio), and out/mix.json that says what came from
+    where."""
     sources = [Pack(f) for f in folders]
     refuse(sources)
     twins = repeated(sources)
@@ -232,7 +239,8 @@ def mix(folders: list[Path], out: Path, title: str, listen=audio_check.whisper) 
     exams = []
     for k in range(len(sources)):
         plan = [(block, sources[(k + b) % len(sources)]) for b, block in enumerate(all_blocks)]
-        home, name = out / f"mix-{k + 1}", f"{title} {k + 1}"
+        exam, name = out / f"mix-{k + 1}", f"{title} {k + 1}"
+        home = exam / ".upload"
         folder = packs.fresh(home / "pack")
         media = Store(home / "media.json")
         documents, booklets, pictures = [], [], {}
@@ -269,7 +277,7 @@ def mix(folders: list[Path], out: Path, title: str, listen=audio_check.whisper) 
                    home / "audio" if sound else None)
         problems = packs.check(Pack(folder))
         packs.show(problems)
-        exams.append({"title": name, "folder": str(folder), "audio": verdict,
+        exams.append({"title": name, "folder": str(exam), "audio": verdict,
                       "errors": len(problems.errors()), "usual_points": usual,
                       "blocks": [{"skill": s, "from": a, "to": b, "source": source.title}
                                  for (s, a, b), source in plan]})

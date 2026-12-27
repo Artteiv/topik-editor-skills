@@ -1,27 +1,33 @@
 ---
 name: topik-exam-upload
-description: Use when asked to upload, import or put a TOPIK practice exam (đề luyện thi, đề TOPIK, HOT TOPIK, 실전모의고사) from a folder of PDF and MP3 files onto the TOPIK practice website through its API with a tpk_ token, or to resume or check such an upload.
+description: Use when asked to upload, import or put a TOPIK practice exam (đề luyện thi, đề TOPIK, HOT TOPIK, 실전모의고사) or only some of its question types (bộ câu luyện) from a folder of PDF and MP3 files onto the TOPIK practice website through its API with a tpk_ token, to mix several exams into new ones (trộn đề, xáo đề), or to resume or check such an upload.
 ---
 
 # Tải đề TOPIK lên web qua API
 
-**Bạn đọc đề và cuốn giải**, ghi thành JSON theo định dạng server đưa, rồi gửi lên. Server cắt ảnh theo khung bạn gửi, so chữ với OCR (Google Document AI) và gắn cờ ở chỗ lệch; server tự đặt mốc audio. Sau đó bạn kiểm những chỗ server không tự kiểm được (chữ trong ảnh, gạch chân), xử lý cờ, duyệt nhóm cho tới khi chỉ còn bước xuất bản.
+**Bạn đọc đề và cuốn giải**, ghi thành JSON theo định dạng server đưa. Máy này cắt ảnh, xử lý file nghe, kiểm mọi thứ, gom vào một thư mục (gọi là **gói đề**), rồi gửi gói lên. **PDF không được tải lên**: web chỉ giữ ảnh đã cắt và file nghe. Server so chữ bạn đọc với OCR (Google Document AI) của ảnh trang do script gửi kèm rồi bỏ, gắn cờ ở chỗ lệch. Sau đó bạn kiểm những chỗ máy không tự kiểm được (chữ trong ảnh, gạch chân), xử lý cờ, duyệt nhóm cho tới khi chỉ còn bước xuất bản.
+
+```text
+đọc đề → topik cut ─┐
+đọc cuốn giải ──────┼→ topik pack → topik push → cờ, lời giải, phiếu chấm → duyệt nhóm
+file nghe → topik audio ─┘       (mục 3)              (mục 4–9)
+```
 
 **Mỗi trang đọc một lần.** Gửi xong thì chỉ mở trang mà một cờ hay một lệnh kiểm chỉ tới, không đọc lại cả đề để soát: việc đó tốn token mà không bắt thêm lỗi, vì đọc lại thường lặp đúng lỗi cũ. Máy (OCR, checklist) chỉ ra chỗ sai, bạn sửa đúng chỗ đó.
 
-**Không gửi PDF cho web đọc** (`import --booklet <id>` không kèm `--attach`, `import --solution <id>`): web đọc bằng Gemini API, tốn tiền. Script từ chối, trừ khi thêm `--model-read`: chỉ thêm khi yêu cầu của người dùng cho phép rõ, ghi vào nhật ký. **Xuất bản do người làm**: token API bị từ chối xuất bản, ẩn đề (`403 api_token_not_allowed`), đừng thử. Xoá đề: chỉ đề nháp do chính token này tạo (mục 2).
+**Xuất bản do người làm**: token API bị từ chối xuất bản, ẩn đề (`403 api_token_not_allowed`), đừng thử. Xoá đề: chỉ đề nháp do chính token này tạo (mục 2).
 
 **Xong khi** và chỉ khi (hoặc khi bước 3 bảo dừng hẳn): `topik flags` không còn cờ mở, mọi nhóm đã duyệt, `topik checklist` hết `error`, trừ những thứ được để lại dưới đây.
 
 Được để lại, mỗi thứ một dòng lý do trong mục "Cần người xem":
 - Cờ bạn không tự xử lý được (cần nghe audio, cần sửa trang nguồn, đáp án sách có vẻ sai, `ocr_unavailable`, `structure_changed` nhóm in khác khung). Nhóm có cờ đó thì chưa duyệt được, nên checklist kéo theo `open_flags`, `unconfirmed_group`, `draft_question` **của đúng nhóm đó**: các mục này cũng được để lại.
 - Nhóm không có cờ mà `confirm` trả `errors` bạn không tự sửa được (cần nội dung sách không có, cần nghe audio): `unconfirmed_group`, `draft_question` của nhóm đó. Ghi lỗi `confirm` trả về.
-- `missing_slot`, chỉ sau khi đã đọc lại đúng trang của chỗ trống một lần theo bước 3. `points_total` (tổng điểm lệch) của phần thi có câu trống cũng được để lại, nếu số điểm thiếu đúng bằng điểm thể thức của các câu trống; lệch khác thì sửa điểm.
+- `missing_slot`, chỉ sau khi đã đọc lại đúng trang của chỗ trống một lần theo bước 3f. `points_total` (tổng điểm lệch) của phần thi có câu trống cũng được để lại, nếu số điểm thiếu đúng bằng điểm thể thức của các câu trống; lệch khác thì sửa điểm.
 - `writing_guide_unreviewed`: luôn còn, người duyệt phiếu chấm.
 
 Mục `error` nào không ứng với một dòng "Cần người xem" như trên thì chưa xong. Chưa đạt thì làm tiếp, đừng viết báo cáo. Đề 30 cờ là bình thường: mỗi cờ chỉ cần một ảnh cắt và một quyết định.
 
-Mọi lệnh dưới đây là `python3 <skill>/scripts/topik.py …` (gọi tắt `topik`), với `<skill>` là thư mục chứa file này. `upload` file lớn và `job --wait` chạy vài phút: đặt thời hạn lệnh ít nhất 15 phút. File JSON (body, phiếu chấm, chữ trong ảnh) tạo bằng công cụ ghi file của bạn, đừng tạo bằng shell (`echo`, `Set-Content`): trên Windows shell làm chữ Hàn thành `?`. Chi tiết route và body: [reference/api.md](reference/api.md).
+Mọi lệnh dưới đây là `python3 <skill>/scripts/topik.py …` (gọi tắt `topik`), với `<skill>` là thư mục chứa file này. `topik setup`, `audio`, `mix`, `push` chạy vài phút tới vài chục phút: chạy nền, hoặc đặt thời hạn lệnh ít nhất 30 phút. File JSON (body, phiếu chấm, chữ trong ảnh) tạo bằng công cụ ghi file của bạn, đừng tạo bằng shell (`echo`, `Set-Content`): trên Windows shell làm chữ Hàn thành `?`. Chi tiết route và body: [reference/api.md](reference/api.md).
 
 ## 0. Chuẩn bị
 
@@ -32,8 +38,9 @@ Mọi lệnh dưới đây là `python3 <skill>/scripts/topik.py …` (gọi t�
    - Script báo `API moved: X -> Y`: web đổi API giữa chừng, script đã tự chuyển sang Y và làm tiếp.
    - Lỗi kết nối (`Connection refused`, hết thời gian) kèm `The web publishes Y`: Y giống địa chỉ vừa lỗi thì API đang không chạy: dừng, báo người dùng địa chỉ đó. Đừng tự đoán địa chỉ khác. Y khác thì chạy lại lệnh vừa lỗi (lệnh ghi không tự chuyển vì có thể đã ghi rồi; kiểm lại trước khi gửi lại). `local` không trả lời thì API trên máy chưa chạy: dừng, báo người dùng.
 2. `topik use` in kết quả `whoami`: phải có `"role": "editor"`. Lỗi `401` thì dừng, báo người dùng token của môi trường đó sai hoặc hết hạn.
-3. Mọi file bạn tạo để trong thư mục đề, ở thư mục con `.upload/` (ảnh trang, JSON). Không để ở `/tmp`.
-4. Chạy mọi lệnh `topik` khi đang đứng ở thư mục đề (chuyển vào thư mục đó trước khi chạy). Khi đó script tự ghi mỗi lệnh ghi dữ liệu và lý do đóng cờ vào `upload-log.md` của thư mục đó (file tạo ở bước 2).
+3. `topik doctor` kiểm bộ công cụ trên máy (cắt ảnh, nghe file). Báo thiếu thì chạy `topik setup` một lần cho mỗi máy: cần `uv`, tải khoảng 2 GB. Báo `uv not found` thì dừng, đưa người dùng lệnh cài `uv` mà script in ra.
+4. Mọi file bạn tạo để trong thư mục đề, ở thư mục con `.upload/` (ảnh trang, JSON). Không để ở `/tmp`. **Để nguyên PDF và file nghe gốc** ở thư mục đề tới khi xong: các bước sau (cắt ảnh cờ, trộn đề) còn mở lại chúng.
+5. Chạy mọi lệnh `topik` khi đang đứng ở thư mục đề (chuyển vào thư mục đó trước khi chạy). Khi đó script tự ghi mỗi lệnh ghi dữ liệu và lý do đóng cờ vào `upload-log.md` của thư mục đó (file tạo ở bước 2).
 
 ## 1. Kiểm tài nguyên trước khi tải
 
@@ -42,99 +49,117 @@ Mở từng file, đừng đoán theo tên. Cần đủ:
 | Thứ | TOPIK II | TOPIK I |
 |---|---|---|
 | Đề PDF | Nghe 1–50, Viết 51–54, Đọc 1–50 (104 câu) | Nghe 1–30, Đọc 31–70 (70 câu) |
-| Audio Nghe | một file mp3 cho cả phần Nghe, hoặc thư mục track lẻ theo từng câu (30/31 file TOPIK I, 50/51 file TOPIK II) | như trên |
+| Audio Nghe | một file cho cả phần Nghe, hoặc thư mục track lẻ theo từng câu | như trên |
 | Đáp án trắc nghiệm | đủ mọi câu trắc nghiệm | như trên |
 
-Lời thoại, lời giải, bài mẫu Viết thường nằm chung file đáp án ("answers", "정답 및 해설"). Thiếu đề, audio hoặc đáp án thì **dừng**, báo người dùng thiếu gì, chưa tải gì.
+Lời thoại, lời giải, bài mẫu Viết thường nằm chung file đáp án ("answers", "정답 및 해설"). Thiếu đề, audio hoặc đáp án thì **dừng**, báo người dùng thiếu gì, chưa tải gì. Chỉ tải vài dạng câu: xem mục "Bộ câu luyện", cần đủ cho các dạng đó thôi.
+
+**Đề đã có trên web chưa**: `topik find-exam "<tên hoặc số kỳ>"`. Lúc gửi, `topik push` tự từ chối câu của đúng file PDF đã có, nhưng nó **không nhận ra đề tải kiểu cũ** (tải kèm PDF, trước 12/2026). Tìm thấy đề trùng thì dừng, hỏi người dùng.
 
 ## 2. Mở nhật ký `upload-log.md`
 
 Tạo file ở thư mục đề, theo mẫu [reference/upload-log.md](reference/upload-log.md). Ghi ngay id đề khi có. Mỗi quyết định (sửa chữ, đóng cờ, sửa lỗi in, tự viết nội dung) ghi một dòng: câu nào, đổi gì, căn cứ (trang mấy). Người dùng đọc file này để biết bạn đã làm gì.
 
-Chạy lại sau khi bị ngắt: đọc `upload-log.md` trước, dùng lại đề đã tạo (`topik find-exam`), đừng tạo đề mới.
+Chạy lại sau khi bị ngắt: đọc `upload-log.md` trước, xem trong `.upload/` đã có gì, làm tiếp từ đó. `topik push` chạy lại được: nó nhớ đã gửi tới đâu (`.upload/push.json`, `.upload/media.json`, đừng xoá hay sửa), không tạo đề thứ hai.
 
-**Xoá đề nháp do mình tạo** (`topik delete-exam <id>`): chỉ khi lượt này tạo trùng đề, tạo sai loại (`topik_1`/`topik_2`), hoặc nhập hỏng tới mức sửa lâu hơn làm lại. Id phải nằm trong `upload-log.md` của lượt này; đề khác thì hỏi người dùng, đừng thử. Ghi lý do vào nhật ký. Server dọn câu, nhóm, ảnh cắt của đề; PDF và audio đã tải vẫn còn: tạo đề mới rồi gắn lại đúng `media id` cũ, không tải lại. Lỗi: `403 exam_not_created_by_token` (đề người hay token khác tạo), `409 exam_published` (đề đã xuất bản, không ai xoá được), `409 import_running` (chờ job xong).
+**Xoá đề nháp do mình tạo** (`topik delete-exam <id>`): chỉ khi lượt này tạo trùng đề, tạo sai loại (`topik_1`/`topik_2`), hoặc nhập hỏng tới mức sửa lâu hơn làm lại. Id phải nằm trong `upload-log.md` của lượt này; đề khác thì hỏi người dùng, đừng thử. Ghi lý do vào nhật ký. Xoá xong thì sửa gói và chạy lại `topik push`: nó tạo đề mới, file nghe đã lên không phải gửi lại. Lỗi: `403 exam_not_created_by_token` (đề người hay token khác tạo), `409 exam_published` (đề đã xuất bản, không ai xoá được), `409 import_running` (chờ job xong).
 
-## 3. Tải lên và đọc đề
+## 3. Đọc đề, đóng gói, gửi
 
-### 3a. Tạo đề, tải file, gắn PDF đề
+`topik formats` lưu prompt và schema vào `.upload/formats/`. Đọc `booklet.prompt.md`, `boxes.prompt.md`, `solution.prompt.md` (và `answer_key`, `script` nếu đáp án, lời thoại là file riêng). Làm đúng theo đó, kể cả chép chữ đúng như in, `<u>…</u>` cho gạch chân, không tự suy đáp án. JSON phải khớp `*.schema.json` cùng thư mục.
 
-```bash
-topik create-exam "HOT TOPIK ĐỎ 2020 – Đề 01" --type topik_2   # giữ id đề, id phần thi
-topik upload exam.pdf            # → media id
-# Nếu audio là thư mục nhiều track lẻ (30/31 file TOPIK I, 50/51 file TOPIK II):
-#   topik merge-audio "<thư mục track>" --out .upload/listening.mp3 --marks .upload/audio-track-marks.json
-# rồi upload .upload/listening.mp3 thay cho listening.mp3
-topik upload listening.mp3
-topik upload answers.pdf
-topik import <exam> --booklet <id đề PDF> --attach   # gắn PDF, web không đọc
-topik job <exam> --wait          # status phải là succeeded
-topik set-audio <exam> <id mp3>  # server tự nghe và đặt mốc audio
-topik formats                    # prompt và schema vào .upload/formats/
-```
-
-Nếu đã dùng `merge-audio` cho audio chia lẻ, sau khi nhập xong phần Nghe (bước 3b) thì đẩy luôn mốc ranh giới track lên để tận dụng dữ liệu chia sẵn (không phụ thuộc STT):
-
-```bash
-topik set-audio-marks <exam> .upload/audio-track-marks.json --wait
-```
-
-Server không nghe được audio (`topik call GET /v1/admin/audio-transcriptions/<id mp3>` trả `status` `failed`, ví dụ chưa cấu hình khóa STT) mà máy là Mac Apple Silicon có `topik-ai/.venv` (mlx-whisper), thì sau khi nhập xong phần Nghe cho máy này nghe rồi đặt mốc. Mất vài phút cho một phần Nghe:
-
-```bash
-topik transcribe-audio <exam> .upload/listening.mp3   # đúng file đã upload làm audio phần Nghe
-```
-
-**Cắt đuôi.** Phần Nghe tạo mới mặc định không cắt đuôi: mỗi câu, nhóm phát tới mốc đầu của câu, nhóm kế, nên câu đọc hai lần (TOPIK I) không mất lần sau. Chỉ bật khi người dùng yêu cầu: `topik audio-trim-end <exam> on` (tắt: `off`). Server luôn giữ mốc cuối (máy đặt hay admin đặt), kể cả khi đang tắt: bật hay tắt lúc nào cũng được, bật lại thì dùng lại ngay, không cần đặt lại mốc. `topik audio-marks <exam>` cho biết trạng thái ở `audioTrimEnd`.
-
-Đọc `.upload/formats/booklet.prompt.md`, `boxes.prompt.md`, `solution.prompt.md` (và `answer_key`, `script` nếu đáp án, lời thoại là file riêng). Đó là đúng hướng dẫn web đưa cho Gemini: làm theo, kể cả chép chữ đúng như in, `<u>…</u>` cho gạch chân, không tự suy đáp án. JSON phải khớp `*.schema.json` cùng thư mục.
-
-### 3b. Đọc đề theo từng phần
+### 3a. Đọc đề theo từng phần, cắt ảnh
 
 Mỗi phần một file, để mỗi lần chỉ giữ vài chục trang trong đầu: TOPIK II là Nghe 1–50, Viết 51–54, Đọc 1–50; TOPIK I là Nghe 1–30, Đọc 31–70. Phần dài thì chia nhỏ hơn (ví dụ Đọc 1–25, 26–50), miễn không cắt ngang một nhóm.
 
-1. `topik pages <id đề PDF> --first N --last M --out .upload/pages` cho trang của phần. Xem từng trang một lần.
+1. `topik pages exam.pdf --first N --last M --out .upload/pages` cho trang của phần. Xem từng trang một lần.
 2. Ghi `.upload/booklet-<phần>.json`: chỉ `groups` của phần (nhóm, câu, phương án, ngữ liệu), kèm `boxes` cho **mọi** ảnh của phần (ngữ liệu là ảnh, phương án là tranh) theo `boxes.prompt.md`: trang, `box_2d` `[y0, x0, y1, x1]` thang 0–1000 của trang, đích của khung. Ảnh có chữ (biểu đồ, áp phích, email) thì chép chữ theo prompt.
-3. Kiểm khung ngay khi ghi: `topik crop <id đề PDF> <trang> y0,x0,y1,x1 --out .upload/crops/<tên>.png`, xem ảnh cắt có đủ hình, không lẹm sang câu khác. Ảnh không có khung thì server không tự tìm, chỉ gắn cờ `image_missing`: đừng bỏ khung.
-4. `topik import <exam> --booklet <id đề PDF> --json booklet:.upload/booklet-<phần>.json` rồi `topik job <exam> --wait`.
-   - `400 invalid_json`: `errors` chỉ đường dẫn từng chỗ sai. Sửa đúng chỗ đó, gửi lại. Chưa ghi gì nên gửi lại an toàn.
-   - Job `succeeded`: ghi `summary` vào nhật ký. Phần đã gửi thành công thì không gửi lại cả phần (sinh `field_conflict` ở mọi trường đã sửa): sửa bằng `save-group`.
+3. `topik cut exam.pdf .upload/booklet-<phần>.json --out .upload/cut`: cắt mọi ảnh đúng như sẽ gửi, tự chỉnh khung sát hình. Xem từng ảnh đã cắt: đủ hình, không lẹm sang câu khác, không dính số ①–④. `problems` khác rỗng (`blank`: khung rơi vào chỗ trắng; `too_small`: khung quá nhỏ; `ink_at_edge`: nét vẽ chạm mép, có thể bị cụt) thì sửa `box_2d`, cắt lại.
 
-### 3c. Đọc cuốn giải
+### 3b. Đọc cuốn giải
 
-Cuốn giải (đáp án, lời thoại, lời giải, bản dịch, bảng từ, bài mẫu Viết) đọc theo `solution.prompt.md`, từng cụm khoảng 4–6 trang: `topik pages <id file đáp án> --first N --last M --out .upload/pages`, ghi `.upload/solution-<trang đầu>-<trang cuối>.json`. Câu kéo sang trang sau thì đọc thêm trang đó cho đủ câu, câu bắt đầu ở trang sau thì để cụm sau. Mỗi câu nên nằm trọn trong một cụm. Các cụm gửi trong **cùng một lệnh** được gộp như các cụm của PDF (câu ở hai cụm giữ bản dài hơn); gửi ở hai lệnh khác nhau thì cùng một câu thành cờ `field_conflict`. Một lệnh tối đa 10 file: cuốn giải dài thì gửi 10 cụm, `job --wait`, rồi gửi tiếp.
+Cuốn giải (đáp án, lời thoại, lời giải, bản dịch, bảng từ, bài mẫu Viết) đọc theo `solution.prompt.md`, từng cụm khoảng 4–6 trang: `topik pages answers.pdf --first N --last M --out .upload/pages`, ghi `.upload/solution-<trang đầu>-<trang cuối>.json`. Câu kéo sang trang sau thì đọc thêm trang đó cho đủ câu, câu bắt đầu ở trang sau thì để cụm sau: mỗi câu nằm trọn trong một cụm.
+
+Đáp án hay lời thoại là file riêng (không phải cuốn giải) thì ghi theo `answer_key.prompt.md`, `script.prompt.md`.
+
+### 3c. File nghe
 
 ```bash
-topik import <exam> --json solution:.upload/solution-01-06.json --json solution:.upload/solution-07-12.json
-topik job <exam> --wait
+topik audio listening.mp3 --type topik_2 --booklet .upload/booklet-listening.json \
+  --solution .upload/solution-01-06.json          # hoặc --script; thư mục track lẻ thì đưa thư mục đó
 ```
 
-Đáp án hay lời thoại là file riêng (không phải cuốn giải) thì ghi theo `answer_key.prompt.md`, `script.prompt.md` và gửi `--json answer_key:<file>`, `--json script:<file>`.
+Lệnh nối track (nếu là thư mục), chỉnh âm lượng, nén về 64 kbps một kênh, **nghe từ đầu tới cuối** bằng máy này, rồi tìm từng câu: số câu đọc trong băng và lời thoại phải khớp. Mất chừng 5 phút cho một phần Nghe. Kết quả ở `.upload/audio/` (`listening.mp3`, `heard.json`, `report.json`). Xem `verdict`:
 
-Job xong có `report` của từng cụm (số đáp án, lời thoại, lời giải, bản dịch, `missing` là câu thiếu **bên trong** cụm): ghi vào nhật ký. Gửi hết các cụm thì chạy `topik solution-check <exam>`: liệt kê câu của đề không cụm nào có, kể cả câu rơi giữa hai cụm. Câu đó đọc lại đúng trang, gửi một cụm chỉ chứa nó; sách thật sự không in thì ghi nhật ký.
+| `verdict` | Nghĩa | Làm gì |
+|---|---|---|
+| `pass` | Đủ mọi câu, chỗ nào cũng khớp | Đi tiếp |
+| `listen` | Đủ mọi câu, có mốc máy chưa chắc | Đi tiếp. Ghi các câu có `checked: false` vào "Cần người xem" kèm `reasons` |
+| `stop` | Thiếu câu, hoặc dài ngắn bất thường | **Chưa tải.** Đọc `problems`. Sai file, thiếu track: tìm đúng file rồi chạy lại. Không tìm thấy: dừng, báo người dùng file nào thiếu câu mấy |
 
-### 3d. Sau khi gửi
+`--allow-length "<lý do>"` chỉ dùng khi độ dài lạ mà `problems` không báo thiếu câu nào. Bạn không nghe được audio, đừng tự kết luận "chắc vẫn đủ".
 
-`topik checklist <exam>`. Có `missing_slot` (đề còn câu trống) hoặc cờ `unit_rejected` (nhóm không ghi được, `message` nói lý do): xem lại đúng trang của nhóm đó, sửa JSON của nhóm, gửi lại một file chỉ chứa nhóm đó. Lần thứ hai vẫn không được thì **không thử lần ba**: ghi vào "Cần người xem" câu nào, trang nào, lỗi gì. Không tự tạo câu sách không in.
+### 3d. Đóng gói
 
-Gửi JSON mà bị `409 booklet_required` (PDF đề chưa gắn thành công) thì chạy lại bước 3a một lần; vẫn lỗi thì **dừng hẳn**, viết báo cáo, ghi id các job vào "Cần người xem".
+```bash
+topik pack --title "HOT TOPIK ĐỎ 2020 – Đề 01" --type topik_2 \
+  --booklet exam.pdf=.upload/booklet-listening.json \
+  --booklet exam.pdf=.upload/booklet-writing.json \
+  --booklet exam.pdf=.upload/booklet-reading.json \
+  --solution .upload/solution-01-06.json --solution .upload/solution-07-12.json \
+  --audio .upload/audio
+```
+
+Gói nằm ở `.upload/pack/`. `error` là chưa gửi được: thiếu câu, thiếu đáp án, thiếu ảnh hay ảnh hỏng, tổng điểm khác 100, file nghe chưa đạt. Sửa JSON nguồn rồi chạy lại `topik pack`. `warning` thì xem từng dòng: sửa được thì sửa, còn lại ghi nhật ký. Câu sách thật sự không in thì không tự tạo: dừng, báo người dùng đề thiếu câu nào.
+
+### 3e. Gửi
+
+`topik push`. Lệnh gửi ảnh trang để so chữ, ảnh đã cắt, tạo đề nháp, gửi nội dung, gửi file nghe và kết quả nghe, đặt mốc. In ra `exam` (id đề: ghi ngay vào nhật ký), `openFlags`, `import`, `marks`.
+
+- Đứt mạng, server lỗi, lệnh bị ngắt: chạy lại đúng lệnh đó, nó làm tiếp.
+- `already on the web`: câu của file này đã có trên web. Dừng, hỏi người dùng. Chỉ thêm `--allow-duplicate "<lý do>"` khi họ muốn có hai bản.
+- `400 invalid_json`: `errors` chỉ đường dẫn từng chỗ sai. Sửa JSON nguồn, đóng gói lại, gửi lại. Chưa ghi gì nên gửi lại an toàn.
+- `the pack changed after its content went into exam`: nội dung đã vào đề, server không ghi đè. Sửa thẳng trên đề bằng `save-group`.
+- `marks.to_listen`: câu có mốc cần người nghe lại. `marks.unlike_ours`: server đặt mốc khác máy này. Cả hai ghi vào "Cần người xem".
+
+**Cắt đuôi.** Phần Nghe mặc định không cắt đuôi: mỗi câu phát tới mốc đầu của câu kế, nên câu đọc hai lần (TOPIK I) không mất lần sau. Chỉ bật khi người dùng yêu cầu: `topik audio-trim-end <exam> on`.
+
+### 3f. Sau khi gửi
+
+1. `topik solution-check <exam>`: câu của đề không cụm giải nào có, kể cả câu rơi giữa hai cụm. Đọc lại đúng trang, bổ sung bằng `save-group`; sách thật sự không in thì ghi nhật ký.
+2. `topik checklist <exam>`. Có `missing_slot` (đề còn câu trống) hoặc cờ `unit_rejected` (nhóm không ghi được, `message` nói lý do): xem lại đúng trang của nhóm đó, sửa gói, `topik delete-exam` rồi `topik push` lại. Lần thứ hai vẫn không được thì **không thử lần ba**: ghi vào "Cần người xem" câu nào, trang nào, lỗi gì.
+
+### Bộ câu luyện (chỉ vài dạng câu của đề)
+
+Người dùng chỉ muốn đưa một phần đề vào kho thì tải **bộ câu luyện**: người học không thấy nó như một đề thi, câu của nó nằm trong phần luyện theo dạng. Đơn vị nhỏ nhất là **đủ mọi câu của một dạng**, ví dụ Nghe II 1–3, Đọc II 19–20.
+
+Làm như trên, khác ba chỗ: chỉ đọc các trang của dạng đó; `topik pack` thêm `--partial` (thiếu câu của một dạng thì báo `missing`); file nghe được là cả phần Nghe hay chỉ đoạn của mấy câu đó, `--booklet` cho `topik audio` biết cần tìm câu nào. Có sẵn file nghe cả phần thì cứ đưa cả file.
+
+### Trộn đề
+
+Có N đề cùng loại (đều `topik_1` hoặc đều `topik_2`) thì tráo cả dạng câu giữa chúng để ra N đề mới, ví dụ Nghe 1–3 của đề 1, Nghe 4–8 của đề 2. Câu giữ nguyên số vì file nghe đọc số câu thành tiếng. File nghe được cắt ở quãng nghỉ giữa hai dạng, nối lại, rồi kiểm lại từ đầu tới cuối.
+
+1. Mỗi đề gốc một thư mục, làm bước 3a–3d (đóng gói) nhưng **chưa gửi**. File nghe gốc phải còn nguyên chỗ cũ. Đề đã tải kiểu cũ không trộn được nếu không còn PDF và JSON trên máy.
+2. `topik mix <gói 1> <gói 2> <gói 3> --title "Đề trộn 2020" --out <thư mục mới>`. Ra `mix-1/`, `mix-2/`, `mix-3/` và `mix.json` (đề nào lấy dạng nào từ đâu). `same_questions` khác rỗng: hai đề gốc có câu giống nhau, báo người dùng trước khi gửi. `errors` khác rỗng hay `audio` là `stop`: không gửi đề đó.
+3. Mỗi `mix-k/` là một thư mục đề như bình thường: đứng ở đó, `topik use <môi trường>`, mở `upload-log.md`, `topik push`, rồi làm tiếp mục 4–9 (PDF vẫn đọc ở thư mục đề gốc). Đề gốc đã có trên web thì `push` báo trùng: hỏi người dùng, họ đồng ý thì `--allow-duplicate "đề trộn"`.
+4. Đọc `usual_points`: phần thi có tổng điểm lệch 100 sau khi trộn thì điểm được đặt lại theo thể thức. Ghi vào nhật ký.
 
 ## 4. Kiểm chữ trong ảnh, gạch chân và cờ OCR
 
-`topik checks <exam>` liệt kê ba thứ, kèm số trang. Chỉ lưu và xem đúng các trang đó: `topik pages <id đề PDF> --first N --last N --out <đề>/.upload/pages`.
+`topik checks <exam>` liệt kê ba thứ, kèm số trang và tên PDF. Chỉ xem đúng các trang đó: `topik pages exam.pdf --first N --last N --out .upload/pages`.
 
 - **`pictures`**: từng ảnh của đề. Ảnh có chữ in (biểu đồ, áp phích, câu Viết 53) mà `has_text` là `false` thì chép chữ vào bằng `topik image-text`. Ảnh chỉ là tranh thì bỏ qua. Chữ và số có in thì chép đúng như in. Biểu đồ không in số trên thanh nhưng có thang chia thì được đọc giá trị theo thang: ghi `약` trước mỗi số và thêm một dòng "(không in số trên biểu đồ, giá trị đọc theo thang)". Không có thang thì không ghi số. `text` đã có số không khớp ảnh (máy đọc tự bịa) thì thay theo luật này. Mỗi ảnh có số ước ghi vào "Cần người xem". Câu Viết có ảnh mà ảnh không có chữ thì máy không chấm được và đề không xuất bản được (`writing_ungradable`).
 - **`underlines`**: câu hỏi nhắc "밑줄" hoặc đã có `<u>`. So `underlined` với đoạn sách gạch: thiếu, thừa hay lệch thì sửa bằng `topik save-group`, ghi nhật ký. Câu nói "밑줄" mà danh sách rỗng thì server đã có cờ `missing_underline`: sửa ở đây rồi đóng cờ ở bước 6.
 
 - **`ocr`**: cờ của bước so chữ với OCR. Server đã so chữ đề với chữ in trên trang (Google Document AI, một bộ đọc chữ trên ảnh, không hiểu nghĩa nên không tự sửa chữ).
-  - **`ocr_mismatch`**: chữ đề (`exam`) khác chữ OCR (`ocr`) ở một chỗ. `topik crop-flags <exam> --out <đề>/.upload/crops` cắt dòng của mọi cờ trong một lệnh và in mỗi cờ kèm `image`. Xem lần lượt từng ảnh cắt, so với `exam` và `ocr`, quyết định, rồi sang cờ kế. Không mở cả trang khi đã có ảnh cắt. Cờ có `image` rỗng (không có khung) thì mới lưu và xem cả trang `page`.
+  - **`ocr_mismatch`**: chữ đề (`exam`) khác chữ OCR (`ocr`) ở một chỗ. `topik crop-flags <exam> --out .upload/crops` cắt dòng của mọi cờ trong một lệnh (từ PDF trong thư mục đề) và in mỗi cờ kèm `image`. Xem lần lượt từng ảnh cắt, so với `exam` và `ocr`, quyết định, rồi sang cờ kế. Không mở cả trang khi đã có ảnh cắt. Cờ có `image` rỗng (không có khung) thì mới lưu và xem cả trang `page`.
     - Đề đọc sai: sửa trường `field` bằng `topik save-group` cho đúng chữ in. Lưu xong, nếu chữ mới khớp OCR thì cờ tự đóng (`topik flags` không còn cờ đó). Cờ vẫn mở vì OCR cũng đọc sai một chữ khác trên dòng đó thì đóng `kept`.
     - OCR đọc sai, ảnh cho thấy đề đúng: đóng `kept`.
     - Lỗi in của sách: sửa cho đúng theo quy tắc, rồi đóng `kept` (chữ đã sửa không bao giờ khớp OCR nên cờ không tự đóng). Ghi nhật ký là lỗi in.
   - **`ocr_page_range`**: chữ của nhóm khớp trang khác (`message` ghi khoảng trang) hơn trang nguồn đang ghi. API không sửa được trang nguồn. Xem trang đang ghi và trang trong `message`:
     - Chữ và ảnh của nhóm vẫn đúng với trang in: đóng `kept`, ghi vào "Cần người xem": nhóm câu mấy, trang nguồn ghi sai, trang đúng là bao nhiêu.
     - Chỉ là nhiễu (nhóm đúng là ở trang đang ghi): đóng `dismissed`.
-  - **`ocr_unavailable`**: server chưa so được chữ, ví dụ Google lỗi. Không tự đóng, vì cờ này chặn xuất bản để người chạy lại nhập đề. Ghi vào "Cần người xem".
+  - **`ocr_unavailable`**: server chưa so được chữ, ví dụ Google lỗi. Không tự đóng: chưa ai so chữ của đề. Ghi vào "Cần người xem".
 
 Chỗ sai chữ khác chỉ sửa khi gặp lúc đang xem trang vì một lý do trên, hoặc khi có cờ. Không đọc lại trang để soát lỗi của chính mình.
 
@@ -201,7 +226,7 @@ Tối đa 10 mục mỗi danh sách, mỗi mục tối đa 500 ký tự.
 ## 9. Duyệt nhóm và kiểm cuối
 
 1. Nhóm nào không còn cờ mở: `topik confirm <exam> <group>`. Lỗi trả về (`errors`) thì sửa rồi duyệt lại.
-2. `topik audio-marks <exam>`: trong `units`, đơn vị nào `startMs` là `null`, hoặc `status` là `auto` mà `reasons` không rỗng, thì ghi vào báo cáo. Bạn không nghe được audio, đừng tự sửa mốc.
+2. Có phần Nghe: `topik audio-marks <exam>`: trong `units`, đơn vị nào `startMs` là `null`, hoặc `status` là `auto` mà `reasons` không rỗng, thì ghi vào báo cáo. Bạn không nghe được audio, đừng tự sửa mốc.
 3. `topik checklist <exam>`: mọi `error` phải hết, trừ những thứ "Được để lại" ở đầu file, mỗi thứ có dòng "Cần người xem". `warning` còn lại thì ghi vào báo cáo.
 
 ## 10. Báo cáo cho người dùng
@@ -222,7 +247,8 @@ Viết tiếng Việt, ngắn, theo thứ tự:
 - Không sửa nội dung khi chưa xem ảnh trang tương ứng.
 - Không đổi đáp án mà bảng đáp án in không nói vậy.
 - Không chép nội dung đề vào log hay báo cáo (có bản quyền). Ghi số câu, id. JSON đề chỉ để trong `.upload/` của thư mục đề.
-- Không gửi PDF cho web đọc khi người dùng chưa cho phép (xem đầu file).
+- Không tải PDF lên web, không để web đọc PDF bằng Gemini (`topik import --model-read`, tốn tiền) khi yêu cầu của người dùng chưa cho phép rõ.
+- Không gửi (`topik push`) khi `topik pack` còn `error` hay file nghe có `verdict` `stop`. Không sửa tay `pack/`, `report.json`, `push.json` để vượt qua.
 - Không xoá bảng từ (`glossary`), bản dịch theo câu (`sentenceTranslations`), bản dịch phương án (`options[].translation`), bản dịch (`translation`): không gửi các trường này rỗng hay `null` trong `save-group`. Gửi `options` là thay cả 4 phương án: giữ nguyên `translation`, `translationSource` đang có. Sửa chữ (đoạn văn, câu hỏi, lời thoại) thì **không gửi** `sentenceTranslations`: server tự đánh dấu câu dịch cũ, `topik gaps` báo lại để viết ở bước 7; chép lại bản dịch cũ từ `topik exam` là bị `400`. Nghi là máy tự sinh, sách không in thì để nguyên, ghi "Cần người xem".
 
 ## Dấu hiệu đang làm sai
@@ -230,9 +256,10 @@ Viết tiếng Việt, ngắn, theo thứ tự:
 | Ý nghĩ | Thực tế |
 |---|---|
 | "Để chắc ăn, đọc lại cả đề so với trang" | Tốn token, đọc lại lặp đúng lỗi cũ. Chỉ xem trang mà `checks` hay cờ chỉ tới. |
-| "Đọc cả đề một lượt rồi ghi một file" | Ghi theo phần (bước 3b), mỗi phần gửi xong mới sang phần sau. |
-| "Ảnh khó khoanh, bỏ `boxes` cho server tự tìm" | Server không tìm, chỉ gắn cờ `image_missing`. Khoanh và kiểm bằng `topik crop`. |
-| "Gửi PDF cho web đọc cho nhanh" | Tốn Gemini API. Chỉ khi người dùng cho phép rõ. |
+| "Đọc cả đề một lượt rồi ghi một file" | Ghi theo phần (bước 3a), cắt và xem ảnh của phần đó xong mới sang phần sau. |
+| "Ảnh khó khoanh, bỏ `boxes` cho server tự tìm" | Server không tìm, `topik pack` báo `no picture`. Khoanh và kiểm bằng `topik cut`. |
+| "File nghe báo `stop` nhưng tên file đúng, cứ tải" | File thiếu câu là chuyện có thật (file bị cụt cuối, lẫn track). Nói cho người dùng, chưa tải. |
+| "Tải cả PDF lên cho chắc" | Không cần, tốn chỗ lưu. Script đã gửi ảnh trang để so chữ. |
 | "Cờ này chắc ổn, đóng hết cho xong" | Mỗi cờ một căn cứ, ghi nhật ký. |
 | "Đáp án sách có vẻ sai, sửa luôn" | Ghi vào "Cần người xem", không tự sửa. |
 | "Sách in sai, chép y như sách cho trung thành" | Sửa cho đúng (chính tả, ký hiệu lặp, lời dẫn lệch), ghi mục "Lỗi in đã sửa". Đáp án thì không tự sửa. |
